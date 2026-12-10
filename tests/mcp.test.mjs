@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const serverEntry = path.resolve(__dirname, "..", "dist", "index.js");
@@ -131,7 +131,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
     assert.match(init.instructions, /status "background"/);
 
     const tools = await server.listTools();
-    assert.equal(tools.length, 13);
+    assert.equal(tools.length, 14);
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
@@ -140,6 +140,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
         "find_by_name",
         "grep_search",
         "list_dir",
+        "lsp",
         "multi_replace_file_content",
         "replace_file_content",
         "run_command",
@@ -156,7 +157,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
       assert.match(tool.description ?? "", /Args:/, `${tool.name} should include Args summary`);
     }
     const annotations = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations]));
-    for (const name of ["write_to_file", "apply_patch", "run_command", "run_python", "send_command_input"]) {
+    for (const name of ["write_to_file", "apply_patch", "run_command", "run_python", "send_command_input", "lsp"]) {
       assert.equal(annotations[name].readOnlyHint, false, name);
       assert.equal(annotations[name].destructiveHint, true, name);
       assert.equal(annotations[name].idempotentHint, false, name);
@@ -168,7 +169,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
     assert.equal(status.name, "local-code-mcp");
     assert.equal(status.autoApprove, false);
     assert.deepEqual(status.roots, ["/"]);
-    assert.equal(status.tools.length, 13);
+    assert.equal(status.tools.length, 14);
     assert.ok(status.loginShellEnv && typeof status.loginShellEnv.attempted === "boolean");
     assert.deepEqual(server.stdoutPollution, []);
   } finally {
@@ -474,6 +475,7 @@ test("mcp: deny globs and read-only mode", async () => {
     assert.ok(!names.includes("write_to_file"));
     assert.ok(!names.includes("run_command"));
     assert.ok(!names.includes("run_python"));
+    assert.ok(!names.includes("lsp"));
   } finally {
     await readOnly.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -724,3 +726,98 @@ test("mcp: PTY forwards input and stops on termination, timeout, and server shut
       if (server.child.exitCode === null && server.child.signalCode === null) await server.close();
     }
   });
+
+test("mcp: lsp supports navigation, synchronizes edits, filters paths and restarts exited servers", async () => {
+  const dir = makeTempDir();
+  const outside = makeTempDir("local-code-mcp-lsp-outside-");
+  const workspace = path.join(dir, "demo");
+  const trace = path.join(dir, "lsp-events.jsonl");
+  fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+  fs.writeFileSync(path.join(workspace, "fixture.project"), "");
+  fs.writeFileSync(path.join(workspace, "src", "main.fixture"), "😀original\r\nsecond line");
+  const makeUri = (file) => {
+    fs.writeFileSync(file, "symbol\n");
+    return pathToFileURL(file).href;
+  };
+  const sharedUri = makeUri(path.join(workspace, "shared.fixture"));
+  const deniedUri = makeUri(path.join(workspace, "ignored.fixture"));
+  const outsideUri = makeUri(path.join(outside, "outside.fixture"));
+  const fixture = JSON.stringify({
+    fixture: {
+      command: [process.execPath, path.join(__dirname, "fixtures", "lsp-server.mjs")],
+      extensions: [".fixture"], rootMarkers: ["fixture.project"], languageId: "fixture",
+      initialization: { trace, sharedUri, deniedUri, outsideUri },
+      settings: { fixture: { mode: "configured" } },
+    },
+  });
+  const server = startServer({
+    args: ["--root", dir, "--deny", "**/ignored.fixture", "--no-login-shell-env"],
+    env: { LOCAL_CODE_MCP_LSP_SERVERS: fixture },
+  });
+  const events = () => fs.readFileSync(trace, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const filePath = "demo/src/main.fixture";
+  const call = (Operation, extra = {}) =>
+    server.callTool("lsp", { Operation, FilePath: filePath, ...extra });
+  const position = { Line: 1, Character: 3 };
+  try {
+    await server.initialize();
+    assert.equal(fs.existsSync(trace), false, "LSP initializes on first use");
+    const missingPosition = await call("hover");
+    assert.equal(missingPosition.isError, true);
+    assert.match(textOf(missingPosition), /requires both Line and Character/);
+    const denied = await call("documentSymbol", { FilePath: "demo/ignored.fixture" });
+    assert.equal(denied.isError, true);
+    assert.equal(fs.existsSync(trace), false);
+
+    const [definition, hover] = await Promise.all([call("goToDefinition", position), call("hover", position)]);
+    assert.equal(definition.isError, undefined, textOf(definition));
+    assert.match(textOf(definition), /"start":\{"line":1,"character":2}/);
+    assert.match(textOf(hover), /0:2 v1 configured edit=false/);
+    assert.match(textOf(hover), /😀original/);
+    assert.deepEqual(events().map(({ event }) => event), ["initialize", "open"]);
+    assert.equal(events()[0].rootUri, pathToFileURL(workspace).href);
+
+    fs.writeFileSync(path.join(dir, filePath), "😀changed\n");
+    const changed = await call("hover", position);
+    assert.match(textOf(changed), /0:2 v2 configured edit=false/);
+    assert.match(textOf(changed), /😀changed/);
+    assert.equal(events().filter(({ event }) => event === "change").length, 1);
+
+    const references = await call("findReferences", position);
+    assert.match(textOf(references), /shared\.fixture/);
+    assert.doesNotMatch(textOf(references), /outside\.fixture|ignored\.fixture/);
+    const documentSymbols = await call("documentSymbol");
+    assert.match(textOf(documentSymbols), /"name":"method".*"containerName":"parent"/);
+    const capped = await call("documentSymbol", { MaxResults: 1 });
+    assert.match(textOf(capped), /LSP results truncated/);
+    assert.doesNotMatch(textOf(capped), /"name":"method"/);
+    const workspaceSymbols = await call("workspaceSymbol", { Query: "prefix" });
+    assert.match(textOf(workspaceSymbols), /"name":"prefix"/);
+    const implementation = await call("goToImplementation", position);
+    assert.match(textOf(implementation), /shared\.fixture/);
+    const hierarchy = await call("prepareCallHierarchy", position);
+    assert.match(textOf(hierarchy), /"name":"entry"/);
+    assert.doesNotMatch(textOf(hierarchy), /opaque/);
+    for (const operation of ["incomingCalls", "outgoingCalls"]) {
+      const result = await call(operation, position);
+      assert.match(textOf(result), new RegExp(`"name":"${operation}"`));
+      assert.match(textOf(result), /"fromRanges"/);
+    }
+
+    const wrongRoot = await call("documentSymbol", { WorkspaceRoot: outside });
+    assert.equal(wrongRoot.isError, true);
+    const terminated = await call("workspaceSymbol", { Query: "fixture-exit" });
+    assert.equal(terminated.isError, true);
+    const restarted = await call("hover", position);
+    assert.match(textOf(restarted), /v1 configured/);
+    assert.equal(events().filter(({ event }) => event === "initialize").length, 2);
+
+    await server.close();
+    assert.ok(events().some(({ event }) => event === "shutdown"));
+    assert.ok(events().some(({ event }) => event === "exit"));
+  } finally {
+    if (server.child.exitCode === null && server.child.signalCode === null) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

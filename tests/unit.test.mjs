@@ -172,13 +172,16 @@ test("unit: config defaults are permissive", () => {
   assert.equal(parseConfig(["--auto-approve=false"], { LOCAL_CODE_MCP_AUTO_APPROVE: "true" }).autoApprove, false);
   assert.deepEqual(config.denyGlobs, []);
   assert.equal(config.disabledTools.size, 0);
-  assert.equal(ALL_TOOLS.length, 13);
+  assert.equal(ALL_TOOLS.length, 14);
+  assert.ok(config.lspServers.some(({ id }) => id === "typescript"));
 
   const strict = parseConfig(["--read-only", "--no-shell", "--no-network", "--deny", "**/.ssh/**"], {});
   assert.ok(strict.disabledTools.has("write_to_file"));
   assert.ok(strict.disabledTools.has("run_command"));
   assert.ok(strict.disabledTools.has("run_python"));
   assert.ok(strict.disabledTools.has("web_fetch"));
+  assert.ok(strict.disabledTools.has("lsp"));
+  assert.ok(parseConfig(["--no-shell"], {}).disabledTools.has("lsp"));
   assert.deepEqual(strict.denyGlobs, ["**/.ssh/**"]);
 
   assert.throws(() => parseConfig(["--bogus"], {}), /Unknown option/);

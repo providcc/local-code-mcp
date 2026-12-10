@@ -10,6 +10,7 @@ import { MultiReplaceFileContentTool } from "./tools/MultiReplaceFileContentTool
 import { ApplyPatchTool } from "./tools/ApplyPatchTool/ApplyPatchTool.js";
 import { FindByNameTool } from "./tools/FindByNameTool/FindByNameTool.js";
 import { GrepSearchTool } from "./tools/GrepSearchTool/GrepSearchTool.js";
+import { LspTool } from "./tools/LspTool/LspTool.js";
 import { RunCommandTool } from "./tools/RunCommandTool/RunCommandTool.js";
 import { CommandStatusTool } from "./tools/CommandStatusTool/CommandStatusTool.js";
 import { SendCommandInputTool } from "./tools/SendCommandInputTool/SendCommandInputTool.js";
@@ -26,6 +27,7 @@ export const ALL_TOOL_DEFS: ReadonlyArray<ToolDef<any>> = [
   ApplyPatchTool,
   FindByNameTool,
   GrepSearchTool,
+  LspTool,
   RunCommandTool,
   CommandStatusTool,
   SendCommandInputTool,

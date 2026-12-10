@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { SERVER_NAME, VERSION } from "../constants/version.js";
+import { LspManager } from "../lsp/LspManager.js";
 import { TaskManager } from "../tasks/TaskManager.js";
 import { errorResult, type ToolResult } from "../Tool.js";
 import { AuditLog } from "../utils/audit.js";
@@ -26,6 +27,7 @@ export interface ToolAnnotations {
 export class ToolUseContext {
   readonly policy: PathPolicy;
   readonly tasks: TaskManager;
+  readonly lsp = new LspManager();
   readonly logger: Logger;
   readonly audit: AuditLog;
   readonly sessionOutputDir: string;
@@ -110,6 +112,7 @@ export class ToolUseContext {
     const shell = enabled("run_command") || enabled("run_python");
     const guidance: string[] = [];
     if (enabled("grep_search")) guidance.push("Use grep_search to locate matching text.");
+    if (enabled("lsp")) guidance.push("Use lsp for navigation and symbol queries when a language server is installed.");
     if (enabled("find_by_name")) guidance.push("Use find_by_name to locate files by name.");
     if (enabled("view_file")) guidance.push("Use view_file to inspect a file before editing.");
     if (enabled("replace_file_content")) guidance.push("Use replace_file_content for one exact block.");
@@ -147,7 +150,7 @@ export class ToolUseContext {
   }
 
   async shutdown(): Promise<void> {
-    await this.tasks.shutdown();
+    await Promise.all([this.tasks.shutdown(), this.lsp.shutdown()]);
     await killAllTrackedChildGroups();
     try {
       fs.rmdirSync(this.sessionOutputDir);

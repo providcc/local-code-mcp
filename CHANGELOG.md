@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-10
+
+### Added
+
+- `lsp` provides the nine OpenCode navigation operations over installed language servers,
+  with project detection, document synchronization and configurable server commands.
+- Built-in discovery covers TypeScript, JavaScript, Python, Go, Rust and the C family.
+  Set `LOCAL_CODE_MCP_LSP_SERVERS` to configure additional servers.
+
 ## [1.3.1] - 2026-12-10
 
 ### Fixed

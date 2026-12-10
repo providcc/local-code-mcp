@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_LIMITS, SERVER_NAME, VERSION } from "../constants/version.js";
+import { parseLspServers, type LspServer } from "../lsp/servers.js";
 import { expandPathVariables } from "../utils/pathPolicy.js";
 import { isLogLevel, type LogFormat, type LogLevel } from "../utils/logger.js";
 import { realHomeDir } from "../utils/shell.js";
@@ -14,6 +15,7 @@ export const ALL_TOOLS = [
   "apply_patch",
   "find_by_name",
   "grep_search",
+  "lsp",
   "run_command",
   "command_status",
   "send_command_input",
@@ -29,13 +31,14 @@ const MUTATING_TOOLS: ToolName[] = [
   "replace_file_content",
   "multi_replace_file_content",
   "apply_patch",
+  "lsp",
   "run_command",
   "send_command_input",
   "run_python",
 ];
 
 /** Tools that require shell/code execution. */
-const SHELL_TOOLS: ToolName[] = ["run_command", "send_command_input", "run_python"];
+const SHELL_TOOLS: ToolName[] = ["run_command", "send_command_input", "run_python", "lsp"];
 
 export function isMutatingTool(tool: ToolName): boolean {
   return MUTATING_TOOLS.includes(tool);
@@ -72,6 +75,7 @@ export interface Config {
   maxCommandOutputBytes: number;
   maxTasks: number;
   disabledTools: Set<ToolName>;
+  lspServers: LspServer[];
   denyGlobs: string[];
   outputDir: string;
   auditLogPath?: string;
@@ -357,6 +361,14 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
   if (!allowShell) for (const tool of SHELL_TOOLS) disabled.add(tool);
   if (!allowNetwork) disabled.add("web_fetch");
 
+  let lspServers: LspServer[] = [];
+  if (!disabled.has("lsp")) {
+    try {
+      lspServers = parseLspServers(env.LOCAL_CODE_MCP_LSP_SERVERS);
+    } catch (err) {
+      throw new ConfigError(`Invalid LOCAL_CODE_MCP_LSP_SERVERS: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   const denyGlobs = [...splitList(env.LOCAL_CODE_MCP_DENY_GLOBS, ","), ...cliDenyGlobs];
 
   const logLevel = (logLevelFlag ?? env.LOCAL_CODE_MCP_LOG_LEVEL ?? "info").toLowerCase();
@@ -394,6 +406,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
     maxCommandOutputBytes: DEFAULT_LIMITS.maxCommandOutputBytes,
     maxTasks,
     disabledTools: disabled,
+    lspServers,
     denyGlobs,
     outputDir,
     ...(auditLogPath ? { auditLogPath } : {}),
@@ -416,9 +429,9 @@ Defaults (no configuration required):
 
 Options:
   --root <dir>                Restrict filesystem access to this root (repeatable).
-  --read-only                 Disable write/edit/shell/python tools.
+  --read-only                 Disable write/edit and process execution tools, including lsp.
   --auto-approve              Use legacy permissive annotations in trusted clients.
-  --no-shell                  Disable run_command, send_command_input and run_python.
+  --no-shell                  Disable run_command, send_command_input, run_python and lsp.
   --no-network                Disable web_fetch.
   --block-private-network     Block web_fetch from localhost / private addresses.
   --no-login-shell-env        Do not resolve ~/.zshrc / ~/.bashrc exports at startup.

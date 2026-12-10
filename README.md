@@ -29,8 +29,8 @@ one by one. `local-code-mcp` implements the same primitives as a separate local 
 control and your normal developer toolchain.
 
 It is a single Node.js process speaking MCP over stdio - no account, no API key, no config
-directory, no password, no telemetry. It uses `@modelcontextprotocol/sdk`, `zod`, and
-`undici` for connections when private-network access is disabled.
+directory, no password, no telemetry. It uses `@modelcontextprotocol/sdk`, `zod`, `undici`
+for restricted HTTP requests, and `vscode-languageserver-protocol` for editor navigation.
 
 > **Security warning**: this is a YOLO-mode tool by design. Any MCP client connected to it can
 > read, write and execute anything your user account can. Only connect it to agents you trust and
@@ -104,6 +104,8 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
   process-group kill, timeouts and output spill files.
 - **Search that scales** - ripgrep-backed content search with a built-in fallback and a
   newest-first glob finder.
+- **Language-aware navigation** - find definitions, references, symbols, implementations,
+  hover information and call hierarchy through installed language servers.
 - **Safe editing** - exact block replacement within line ranges, atomic single-file writes,
   encoding and BOM preservation, and preflight validation and rollback for multi-file patches.
 - **Interactive commands** - `Tty: true` on `run_command` allocates a real pseudo-terminal so
@@ -139,6 +141,7 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `apply_patch` | Multi-file Codex or unified/git text patch with validation, optional dry run, and rollback after a commit error. |
 | `find_by_name` | Glob search for files/directories (newest first), with depth and type limits. |
 | `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs. |
+| `lsp` | Query a project's language server for editor navigation and symbol information. |
 | `run_command` | Native shell command with backgrounding, `command_id`, timeout, env, stdin and optional PTY (`Tty`). |
 | `command_status` | Wait (up to 45 s) and read **new** output of a background command. |
 | `send_command_input` | Write stdin to a running command or terminate its process group. |
@@ -161,6 +164,7 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `client:send_command_input` | `send_command_input` |
 | `client:run_python` | `run_python` |
 | - | `web_fetch` |
+| - | `lsp` |
 
 See [docs/gemini-client-tools.md](docs/gemini-client-tools.md) for the full extracted client-tool inventory.
 
@@ -180,6 +184,57 @@ send_command_input { CommandId: "cmd-3", Terminate: true, WaitMs: 1000 }
 Output is kept in a bounded in-memory window; when it overflows, older text is spilled to a log
 file in the session output directory and the path is reported.
 
+### Language server queries
+
+`lsp` uses the operation names from the [OpenCode LSP tool](https://github.com/anomalyco/opencode/blob/dev/packages/opencode/src/tool/lsp.ts).
+It uses installed executables discovered on the login shell's `PATH` and starts them on the
+first query. A server is reused for its workspace and receives the latest on-disk document
+contents before each query. The MCP server shuts down its language servers when it exits.
+
+| Language | Executable |
+| --- | --- |
+| TypeScript and JavaScript | `typescript-language-server --stdio` |
+| Python | `pyright-langserver --stdio` |
+| Go | `gopls serve` |
+| Rust | `rust-analyzer` |
+| C, C++ and Objective-C | `clangd` |
+
+For TypeScript and JavaScript, install a TypeScript version supported by the language server in
+the workspace, or set `initialization.tsserver.path` in the server configuration below.
+
+`FilePath` selects the language and project. The default workspace uses the language's project
+markers or Git root. Supply `WorkspaceRoot` to choose a directory that contains the file.
+Input and output positions use 1-based lines and UTF-16 character offsets.
+
+With this repository set as `--root`, this finds the definition of `runCli`.
+
+```json
+{
+  "Operation": "goToDefinition",
+  "FilePath": "src/index.ts",
+  "Line": 4,
+  "Character": 3
+}
+```
+
+Use `Line` and `Character` for `goToDefinition`, `findReferences`, `hover`,
+`goToImplementation`, `prepareCallHierarchy`, `incomingCalls` and `outgoingCalls`.
+`documentSymbol` lists symbols in the file. `workspaceSymbol` accepts an optional `Query`.
+Each language server determines which operations it supports. `MaxResults` defaults to 50.
+
+Set `LOCAL_CODE_MCP_LSP_SERVERS` to a JSON object keyed by server ID to add or override a
+server. For example, this replaces the built-in Python server:
+
+```sh
+export LOCAL_CODE_MCP_LSP_SERVERS='{"pyright":{"command":["basedpyright-langserver","--stdio"],"extensions":[".py",".pyi"],"rootMarkers":["pyproject.toml"],"languageId":"python"}}'
+```
+
+Entries accept `command` as an argument array and `extensions` as file suffixes. Optional keys
+are `rootMarkers`, `languageId`, `env`, `initialization` and `settings`. Use
+`{"pyright":{"disabled":true}}` to disable that built-in. Commands can be executable names on
+`PATH` or absolute paths. On Windows, configure native executables or use `node.exe` with the
+server's JavaScript entrypoint.
+
 ### MCP resources
 
 - `local-code-mcp://status` - version, access roots, real home, login shell environment state,
@@ -192,7 +247,7 @@ file in the session output directory and the path is reported.
 ```text
 src/
 ├── Tool.ts                     # buildTool(), ToolDef, ValidationResult, ToolResult
-├── tools.ts                    # central registry + MCP adapter (13 tools)
+├── tools.ts                    # central registry + MCP adapter (14 tools)
 ├── index.ts                    # bin shim
 ├── entrypoints/cli.ts          # CLI parsing, signals, stdio transport
 ├── constants/version.ts        # name, version, limits
@@ -200,13 +255,14 @@ src/
 │   ├── config.ts              # flags/env -> Config (no config files or config dir)
 │   └── runtime.ts             # ToolUseContext: policy, tasks, async shell env, audit
 ├── server/mcpServer.ts         # McpServer factory
+├── lsp/                       # language server discovery, process lifecycle and document sync
 ├── tasks/TaskManager.ts        # process-group tasks, ring buffer, spill files, stdin
 ├── utils/                      # pathPolicy, shell, grep, glob, walk, file, text, net, audit, logger
 └── tools/
     ├── ListDirTool/            ├── FindByNameTool/          ├── RunCommandTool/
     ├── ViewFileTool/           ├── GrepSearchTool/          ├── CommandStatusTool/
     ├── WriteFileTool/          ├── RunPythonTool/           ├── SendCommandInputTool/
-    ├── ReplaceFileContentTool/ ├── WebFetchTool/
+    ├── ReplaceFileContentTool/ ├── WebFetchTool/           ├── LspTool/
     ├── MultiReplaceFileContentTool/
     └── shared/                 # editUtils (line ranges, quote/EOL normalization), commandFormat
 ```
@@ -220,8 +276,9 @@ src/
   `$HOME`; child processes also get the real `$HOME`.
 - There is no deny list by default. `--deny <glob>` adds opt-in exclusions.
 - Symlinks are resolved before the root check, so a link cannot escape a restricted root.
-- Shell and Python commands run with the OS account's permissions. Their starting directory
-  is checked against file rules. Use `--no-shell` for a restricted file-tool configuration.
+- Shell, Python and language server processes run with the OS account's permissions. Starting
+  directories and LSP file locations are checked against file rules. Use `--no-shell` for a
+  restricted file-tool configuration.
 - No auth, no tokens, no config directory, no user profile files.
 
 ---
@@ -234,9 +291,9 @@ local-code-mcp [roots...] [options]
 
 ```
 --root <dir>                Restrict filesystem access to this root (repeatable).
---read-only                 Disable write/edit/shell/python tools.
+--read-only                 Disable write/edit and process execution tools, including lsp.
 --auto-approve              Use legacy permissive annotations in trusted clients.
---no-shell                  Disable run_command, send_command_input and run_python.
+--no-shell                  Disable run_command, send_command_input, run_python and lsp.
 --no-network                Disable web_fetch.
 --block-private-network     Block web_fetch from localhost / private addresses.
 --no-login-shell-env        Do not resolve ~/.zshrc / ~/.bashrc exports at startup.
@@ -262,7 +319,8 @@ Environment variables: `LOCAL_CODE_MCP_ROOT(S)`, `LOCAL_CODE_MCP_DENY_GLOBS`, `L
 `LOCAL_CODE_MCP_SHELL_ENV_TIMEOUT_MS`, `LOCAL_CODE_MCP_TIMEOUT_MS`,
 `LOCAL_CODE_MCP_MAX_OUTPUT`, `LOCAL_CODE_MCP_MAX_TASKS`, `LOCAL_CODE_MCP_SHELL`,
 `LOCAL_CODE_MCP_PYTHON`, `LOCAL_CODE_MCP_DISABLE_TOOLS`, `LOCAL_CODE_MCP_LOG_LEVEL`,
-`LOCAL_CODE_MCP_LOG_FORMAT`, `LOCAL_CODE_MCP_OUTPUT_DIR`, `LOCAL_CODE_MCP_AUDIT_LOG`.
+`LOCAL_CODE_MCP_LOG_FORMAT`, `LOCAL_CODE_MCP_OUTPUT_DIR`, `LOCAL_CODE_MCP_AUDIT_LOG`,
+`LOCAL_CODE_MCP_LSP_SERVERS`.
 
 ---
 

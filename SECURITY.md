@@ -5,6 +5,8 @@
 `local-code-mcp` is deliberately a **high-privilege local tool**. By design:
 
 - It executes arbitrary shell commands and Python as your user.
+- It starts installed language servers as your user. Language servers can load project plugins
+  and access dependencies under the same OS permissions.
 - It reads and writes anywhere on the filesystem (default root `/`).
 - It fetches arbitrary http(s) URLs, including localhost / private network addresses.
 - Tools advertise their effects by default. The optional `--auto-approve` flag advertises legacy
@@ -26,14 +28,15 @@ local-code-mcp --no-shell --root ~/src/app --deny '**/.env*' --deny '**/.ssh/**'
 local-code-mcp --read-only --no-shell --no-network
 
 # Hide individual tools
-local-code-mcp --disable run_command,run_python,web_fetch
+local-code-mcp --disable run_command,run_python,lsp,web_fetch
 
 # Keep an audit trail (JSONL; command lines and file contents are redacted)
 local-code-mcp --audit-log ~/Library/Logs/local-code-mcp.jsonl
 ```
 
-`--root` and `--deny` apply to the filesystem tools and to the working directory when starting
-shell and Python processes. Those processes execute with the OS account's permissions.
+`--root` and `--deny` apply to the filesystem tools, LSP file inputs and returned file locations,
+and the working directory when starting shell, Python or language server processes.
+Those processes execute with the OS account's permissions.
 When running inside Gemini App or another sandboxed client, grant "Allow full file access"
 only to MCP servers you trust.
 

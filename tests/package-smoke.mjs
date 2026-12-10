@@ -28,7 +28,8 @@ try {
   assert.equal(execFileSync(bin, ["--version"], { encoding: "utf8", timeout: 10_000 }).trim(), `local-code-mcp ${version}`);
   await client.connect(new StdioClientTransport({ command: bin, args: ["--no-login-shell-env", "--root", installedDir] }));
   assert.equal(client.getServerVersion()?.version, version);
-  assert.ok((await client.listTools()).tools.some((tool) => tool.name === "apply_patch"));
+  const tools = (await client.listTools()).tools;
+  for (const name of ["apply_patch", "lsp"]) assert.ok(tools.some((tool) => tool.name === name));
   process.stdout.write(`Installed package ${version}: bin and MCP handshake passed.\n`);
 } finally {
   await client.close();

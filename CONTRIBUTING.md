@@ -28,7 +28,7 @@ Requires Node.js >= 20.
 
 - Keep the architecture: a new tool is a `buildTool()` definition registered in
   `src/tools.ts`, with Gemini-compatible parameter names where a `client:*` equivalent exists.
-- Keep runtime dependencies focused on the MCP SDK, schema validation and HTTP connections.
+- Keep runtime dependencies focused on MCP, schema validation, HTTP and LSP.
 - Never write to stdout in the server process – stdout is the MCP JSON-RPC stream. Use the
   logger (stderr).
 - Add tests for behavior changes (`tests/unit.test.mjs`, `tests/mcp.test.mjs`).

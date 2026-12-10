@@ -79,7 +79,8 @@ export class PathPolicy {
     this.roots = roots.map((root) => fs.realpathSync(root));
     this.baseDir = options.baseDir ?? process.cwd();
     this.denyGlobs = options.denyGlobs ?? [];
-    this.denyMatchers = this.denyGlobs.map((glob) => globToRegExp(glob, { caseInsensitive: false }));
+    const caseInsensitive = process.platform === "darwin" || process.platform === "win32";
+    this.denyMatchers = this.denyGlobs.map((glob) => globToRegExp(glob, { caseInsensitive }));
   }
 
   get defaultRoot(): string {

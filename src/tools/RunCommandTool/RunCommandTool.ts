@@ -52,8 +52,10 @@ Set TimeoutMs to enforce a hard timeout (the process group is killed). Auto-appr
   async call({ CommandLine, Cwd, WaitMsBeforeAsync, intent, Env, TimeoutMs }, ctx) {
     const timeoutMs =
       TimeoutMs !== undefined ? Math.min(Math.max(TimeoutMs, 100), ctx.config.bashMaxTimeoutMs) : undefined;
+    const home = realHomeDir();
+    const defaultCwd = ctx.policy.isAllowedPath(home) ? home : ctx.config.baseDir;
     const record = ctx.tasks.start(CommandLine, {
-      cwd: Cwd ?? realHomeDir(),
+      cwd: Cwd ?? defaultCwd,
       ...(intent ? { description: intent } : {}),
       ...(Env ? { env: Env } : {}),
       ...(timeoutMs ? { timeoutMs } : {}),
@@ -61,7 +63,7 @@ Set TimeoutMs to enforce a hard timeout (the process group is killed). Auto-appr
 
     const waitMs = Math.min(Math.max(WaitMsBeforeAsync ?? 10_000, 0), 10_000);
     await ctx.tasks.waitForExit(record.id, waitMs);
-    const read = ctx.tasks.tail(record.id, ctx.config.maxOutputChars);
+    const read = ctx.tasks.readIncremental(record.id, ctx.config.maxOutputChars);
 
     if (read.status === "running") {
       return textResult(

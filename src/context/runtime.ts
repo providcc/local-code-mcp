@@ -44,7 +44,6 @@ export class ToolUseContext {
     this.audit = new AuditLog(config.auditLogPath);
     const sessionId = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
     this.sessionOutputDir = path.join(config.outputDir, sessionId);
-    fs.mkdirSync(this.sessionOutputDir, { recursive: true, mode: 0o700 });
     this.policy = new PathPolicy(config.roots, { denyGlobs: config.denyGlobs, baseDir: config.baseDir });
     this.tasks = new TaskManager(config, this.policy, this.logger, this.sessionOutputDir);
   }
@@ -63,6 +62,7 @@ export class ToolUseContext {
   }
 
   persistOutput(prefix: string, content: string): string {
+    fs.mkdirSync(this.sessionOutputDir, { recursive: true, mode: 0o700 });
     const filePath = path.join(
       this.sessionOutputDir,
       `${prefix}-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.log`
@@ -200,5 +200,10 @@ export class ToolUseContext {
   async shutdown(): Promise<void> {
     await this.tasks.shutdown();
     await killAllTrackedChildGroups();
+    try {
+      fs.rmdirSync(this.sessionOutputDir);
+    } catch {
+      // Ignore if never created or still contains spilled logs.
+    }
   }
 }

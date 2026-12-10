@@ -58,10 +58,18 @@ the original file. De-sandboxed and auto-approved.`,
     }
 
     if (chunks.length === 0) return errorResult("ReplacementChunks is empty; nothing to do.");
-    const ordered = [...chunks].sort((a, b) => b.StartLine - a.StartLine);
+    const indexed = chunks.map((chunk, i) => ({ chunk, originalIndex: i + 1 }));
+    for (const { chunk, originalIndex } of indexed) {
+      if (chunk.EndLine < chunk.StartLine) {
+        return errorResult(
+          `No changes written. Chunk ${originalIndex}: EndLine (${chunk.EndLine}) must be >= StartLine (${chunk.StartLine}).`
+        );
+      }
+    }
+    const ordered = [...indexed].sort((a, b) => b.chunk.StartLine - a.chunk.StartLine);
     for (let i = 1; i < ordered.length; i++) {
-      const upper = ordered[i - 1]!;
-      const lower = ordered[i]!;
+      const upper = ordered[i - 1]!.chunk;
+      const lower = ordered[i]!.chunk;
       if (lower.EndLine >= upper.StartLine) {
         return errorResult(
           `Overlapping chunks: lines ${lower.StartLine}-${lower.EndLine} and ${upper.StartLine}-${upper.EndLine}. Merge them into one chunk.`
@@ -71,7 +79,7 @@ the original file. De-sandboxed and auto-approved.`,
 
     let working = text;
     const summaries: string[] = [];
-    for (const [index, chunk] of ordered.entries()) {
+    for (const { chunk, originalIndex } of ordered) {
       try {
         const { text: next, result } = applyEdit(
           working,
@@ -86,11 +94,11 @@ the original file. De-sandboxed and auto-approved.`,
         );
         working = next;
         summaries.push(
-          `chunk ${ordered.length - index}: lines ${result.rangeStartLine}-${result.rangeEndLine} -> ${result.newStartLine}-${result.newEndLine} (${result.occurrences} occurrence(s))`
+          `chunk ${originalIndex}: lines ${result.rangeStartLine}-${result.rangeEndLine} -> ${result.newStartLine}-${result.newEndLine} (${result.occurrences} occurrence(s))`
         );
       } catch (err) {
         if (err instanceof EditError) {
-          return errorResult(`No changes written. Chunk ${ordered.length - index} (StartLine ${chunk.StartLine}) failed: ${err.message}`);
+          return errorResult(`No changes written. Chunk ${originalIndex} (StartLine ${chunk.StartLine}) failed: ${err.message}`);
         }
         throw err;
       }

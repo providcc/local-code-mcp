@@ -9,7 +9,7 @@ import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normal
 import { StreamCapture, realHomeDir, buildChildEnv } from "../dist/utils/shell.js";
 import { htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
 import { isPrivateAddress } from "../dist/utils/net.js";
-import { formatBytes, countLines } from "../dist/utils/file.js";
+import { formatBytes, countLines, looksBinary, decodeText } from "../dist/utils/file.js";
 import { TodoStore } from "../dist/utils/todos.js";
 import { parseConfig, ALL_TOOLS } from "../dist/context/config.js";
 
@@ -85,6 +85,14 @@ test("unit: edit utils line ranges, quotes and CRLF", () => {
   const crlfEdit = applyEdit(crlf, { targetContent: "two\n", replacementContent: "TWO\n" }, "f");
   assert.equal(crlfEdit.text, "one\r\nTWO\r\nthree\r\n");
 
+  const wideText = Array.from({ length: 20 }, (_, i) => `line-${i + 1}`).join("\n") + "\n";
+  const wideEdit = applyEdit(wideText, { targetContent: "line-12", replacementContent: "LINE-12a\nLINE-12b" }, "f");
+  assert.equal(wideEdit.result.newStartLine, 12);
+  assert.equal(wideEdit.result.newEndLine, 13);
+  assert.equal(wideEdit.result.lineDelta, 1);
+  assert.match(wideEdit.result.snippet, />\s+12\u2192LINE-12a/);
+  assert.match(wideEdit.result.snippet, />\s+13\u2192LINE-12b/);
+
   assert.throws(() => applyEdit(text, { targetContent: "", replacementContent: "x" }, "f"), EditError);
   assert.throws(
     () => applyEdit(text, { startLine: 2, endLine: 2, targetContent: "gamma", replacementContent: "x" }, "f"),
@@ -105,9 +113,15 @@ test("unit: stream capture and misc utils", () => {
 
   assert.equal(isPrivateAddress("127.0.0.1"), true);
   assert.equal(isPrivateAddress("192.168.1.2"), true);
+  assert.equal(isPrivateAddress("100.64.0.1"), true);
   assert.equal(isPrivateAddress("8.8.8.8"), false);
   assert.equal(isPrivateAddress("::1"), true);
+  assert.equal(isPrivateAddress("fe90::1"), true);
   assert.equal(isPrivateAddress("localhost"), true);
+
+  const utf16le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("hello", "utf16le")]);
+  assert.equal(looksBinary(utf16le), false);
+  assert.equal(decodeText(utf16le), "hello");
 
   assert.equal(formatBytes(2048), "2.0 KB");
   assert.equal(countLines("a\nb\n"), 2);

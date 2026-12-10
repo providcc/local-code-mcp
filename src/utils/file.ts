@@ -96,6 +96,12 @@ export function atomicWriteFile(filePath: string, data: Buffer | string): void {
 }
 
 export function looksBinary(buffer: Buffer): boolean {
+  if (
+    buffer.length >= 2 &&
+    ((buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff))
+  ) {
+    return false;
+  }
   return buffer.subarray(0, 8192).includes(0);
 }
 

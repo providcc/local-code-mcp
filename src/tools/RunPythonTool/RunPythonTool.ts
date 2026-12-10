@@ -30,7 +30,9 @@ code is a normal result, not a tool failure. Auto-approved.`,
   isIdempotent: false,
   openWorld: true,
   async call({ Code, Cwd, TimeoutMs, Env }, ctx) {
-    const cwd = Cwd ? ctx.policy.resolve(Cwd, { mustExist: true }) : realHomeDir();
+    const home = realHomeDir();
+    const defaultCwd = ctx.policy.isAllowedPath(home) ? home : ctx.config.baseDir;
+    const cwd = ctx.policy.resolve(Cwd ?? defaultCwd, { mustExist: true });
     if (!fs.statSync(cwd).isDirectory()) return errorResult(`Cwd is not a directory: ${cwd}`);
     const timeoutMs = Math.min(
       Math.max(TimeoutMs ?? ctx.config.bashDefaultTimeoutMs, 100),

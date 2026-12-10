@@ -139,17 +139,26 @@ export function applyEdit(text: string, edit: TextEdit, filePath: string): { tex
   const eol = detectEol(text);
   const replacement = edit.replacementContent.replace(/\r?\n/g, eol);
   const selected = edit.allowMultiple ? occurrences : [occurrences[0]!];
+  const sortedAsc = [...selected].sort((a, b) => a.start - b.start);
+
   let newSlice = slice;
-  for (const { start, end } of [...selected].sort((a, b) => b.start - a.start)) {
+  for (const { start, end } of [...sortedAsc].reverse()) {
     newSlice = newSlice.slice(0, start) + replacement + newSlice.slice(end);
   }
 
   const newText = text.slice(0, rangeStart) + newSlice + text.slice(rangeEnd);
   const newOffsets = lineStartOffsets(newText);
-  const newStartLine = lineNumberAt(newOffsets, rangeStart);
-  const insertedLines = replacement.split("\n").length;
-  const replacedLines = endLine - startLine + 1;
-  const newEndLine = newStartLine + insertedLines - 1;
+
+  const firstEditOffset = rangeStart + sortedAsc[0]!.start;
+  const lengthDelta = newSlice.length - slice.length;
+  const lastEditEndOffset = Math.max(firstEditOffset, rangeStart + sortedAsc.at(-1)!.end + lengthDelta);
+  const newStartLine = lineNumberAt(newOffsets, firstEditOffset);
+  const endProbe =
+    lastEditEndOffset > firstEditOffset && newText[lastEditEndOffset - 1] === "\n"
+      ? lastEditEndOffset - 1
+      : Math.max(firstEditOffset, lastEditEndOffset - 1);
+  const newEndLine = Math.max(newStartLine, lineNumberAt(newOffsets, endProbe));
+  const lineDelta = newOffsets.length - offsets.length;
 
   const context = 3;
   const from = Math.max(1, newStartLine - context);
@@ -170,7 +179,7 @@ export function applyEdit(text: string, edit: TextEdit, filePath: string): { tex
       rangeEndLine: endLine,
       newStartLine,
       newEndLine,
-      lineDelta: insertedLines - replacedLines,
+      lineDelta,
       snippet: snippetLines.join("\n"),
     },
   };

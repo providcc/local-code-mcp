@@ -1,4 +1,4 @@
-import { buildTool, textResult } from "../../Tool.js";
+import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
 import { DEFAULT_LIMITS } from "../../constants/version.js";
@@ -47,7 +47,7 @@ Auto-approved, no user confirmation.`,
       try {
         new RegExp(Query);
       } catch (err) {
-        return textResult(`Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`);
+        return errorResult(`Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
 
@@ -58,9 +58,15 @@ Auto-approved, no user confirmation.`,
       caseInsensitive: CaseInsensitive ?? true,
       ...(IncludePattern ? { include: IncludePattern } : {}),
       ...(ExcludePattern ? { exclude: ExcludePattern } : {}),
+      ...(ctx.policy.denyGlobs.length > 0 ? { denyGlobs: ctx.policy.denyGlobs } : {}),
+      isDeniedPath: (p) => ctx.policy.isDeniedPath(p),
       maxResults: MaxResults ?? DEFAULT_LIMITS.grepLimit,
       contextLines: ContextLines ?? 0,
     });
+
+    if (result.note === "rg-error") {
+      return errorResult(`grep_search failed (rg): ${result.output}`);
+    }
 
     const header = [
       `${result.output ? "Matches" : "No matches"} for ${IsRegex ? "regex" : "text"} ${JSON.stringify(Query)} in ${root}`,

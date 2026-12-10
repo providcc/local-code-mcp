@@ -15,6 +15,8 @@ export interface GrepOptions {
   caseInsensitive: boolean;
   include?: string;
   exclude?: string;
+  denyGlobs?: string[];
+  isDeniedPath?: (targetPath: string) => boolean;
   maxResults: number;
   contextLines: number;
 }
@@ -65,6 +67,9 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
   if (options.contextLines > 0) args.push("-C", String(options.contextLines));
   if (options.include) args.push("--glob", options.include);
   if (options.exclude) args.push("--glob", `!${options.exclude}`);
+  if (options.denyGlobs) {
+    for (const glob of options.denyGlobs) args.push("--glob", `!${glob}`);
+  }
   args.push("-e", options.query, "--", options.root);
 
   return await new Promise<GrepResult>((resolve, reject) => {
@@ -94,7 +99,11 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
         return;
       }
       const lines = out.split(/\r?\n/).filter(Boolean);
-      const kept = lines.slice(0, options.maxResults + options.contextLines * options.maxResults);
+      const lineCap =
+        options.contextLines > 0
+          ? options.maxResults * (2 + options.contextLines * 2)
+          : options.maxResults;
+      const kept = lines.slice(0, lineCap);
       resolve({
         output: kept.join("\n"),
         engine: "rg",
@@ -109,23 +118,38 @@ function runJsFallback(options: GrepOptions): GrepResult {
     ? new RegExp(options.query, options.caseInsensitive ? "i" : "")
     : undefined;
   const needle = options.caseInsensitive ? options.query.toLowerCase() : options.query;
-  const matches: string[] = [];
+  const outputLines: string[] = [];
+  let matchCount = 0;
   let truncated = false;
 
   const scanFile = (filePath: string, displayPath: string): boolean => {
+    if (options.isDeniedPath?.(filePath)) return true;
     try {
       const stat = fs.statSync(filePath);
       if (!stat.isFile() || stat.size > 5 * 1024 * 1024) return true;
       const buffer = fs.readFileSync(filePath);
       if (looksBinary(buffer)) return true;
       const lines = decodeText(buffer).split(/\r?\n/);
+      let lastPrintedLine = -1;
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i]!;
         const haystack = options.caseInsensitive && !regex ? line.toLowerCase() : line;
         const hit = regex ? regex.test(line) : haystack.includes(needle);
         if (hit) {
-          matches.push(`${displayPath}:${i + 1}:${line.slice(0, 500)}`);
-          if (matches.length >= options.maxResults) {
+          if (options.contextLines > 0) {
+            const from = Math.max(0, i - options.contextLines);
+            const to = Math.min(lines.length - 1, i + options.contextLines);
+            if (lastPrintedLine !== -1 && from > lastPrintedLine + 1) outputLines.push("--");
+            for (let j = Math.max(from, lastPrintedLine + 1); j <= to; j++) {
+              const sep = j === i ? ":" : "-";
+              outputLines.push(`${displayPath}${sep}${j + 1}${sep}${lines[j]!.slice(0, 500)}`);
+            }
+            lastPrintedLine = Math.max(lastPrintedLine, to);
+          } else {
+            outputLines.push(`${displayPath}:${i + 1}:${line.slice(0, 500)}`);
+          }
+          matchCount += 1;
+          if (matchCount >= options.maxResults) {
             truncated = true;
             return false;
           }
@@ -146,8 +170,12 @@ function runJsFallback(options: GrepOptions): GrepResult {
       maxEntries: 100_000,
       skipDirNames: VCS_SKIP_DIRS,
       deadline: Date.now() + 20_000,
+      shouldEnterDirectory(entry) {
+        return !options.isDeniedPath?.(entry.path);
+      },
       onEntry(entry) {
         if (entry.isDirectory) return;
+        if (options.isDeniedPath?.(entry.path)) return;
         if (options.include && !matchGlob(entry.relative.split(path.sep).join("/"), options.include)) return;
         if (options.exclude && matchGlob(entry.relative.split(path.sep).join("/"), options.exclude)) return;
         return scanFile(entry.path, entry.relative);
@@ -156,7 +184,7 @@ function runJsFallback(options: GrepOptions): GrepResult {
   }
 
   return {
-    output: matches.join("\n"),
+    output: outputLines.join("\n"),
     engine: "js",
     truncated,
     note: "ripgrep not found; used the built-in scanner (regular files only, .gitignore not honored)",

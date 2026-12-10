@@ -1,7 +1,7 @@
-import { buildTool, textResult } from "../../Tool.js";
+import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
-import { atomicWriteFile, formatBytes } from "../../utils/file.js";
+import { atomicWriteFile, countLines, formatBytes } from "../../utils/file.js";
 
 export const WriteFileTool = buildTool({
   name: "write_to_file",
@@ -33,18 +33,18 @@ replace_file_content for a targeted edit. Auto-approved, no user confirmation.`,
     const filePath = ctx.policy.resolve(TargetFile, { forWrite: true });
     const exists = fs.existsSync(filePath);
     if (exists && !Overwrite) {
-      return textResult(
+      return errorResult(
         `Refusing to overwrite existing file ${filePath}. Pass Overwrite=true to replace it, or use replace_file_content for a targeted edit.`
       );
     }
     if (exists && !fs.statSync(filePath).isFile()) {
-      return textResult(`Not a regular file: ${filePath}.`);
+      return errorResult(`Not a regular file: ${filePath}.`);
     }
     atomicWriteFile(filePath, Content);
     const bytes = Buffer.byteLength(Content, "utf8");
     const action = exists ? "overwrote" : "created";
     return textResult(
-      `${action} ${filePath} (${formatBytes(bytes)}, ${Content.split("\n").length} lines)${IsArtifact ? " [artifact]" : ""}`
+      `${action} ${filePath} (${formatBytes(bytes)}, ${countLines(Content)} lines)${IsArtifact ? " [artifact]" : ""}`
     );
   },
 });

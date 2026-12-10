@@ -1,15 +1,26 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import dns from "node:dns/promises";
+import { SERVER_NAME, VERSION } from "../../constants/version.js";
 import { htmlToMarkdown } from "../../utils/text.js";
 import { isPrivateAddress } from "../../utils/net.js";
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const CACHE_MAX = 32;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
-const cache = new Map<string, { text: string; ts: number }>();
+const MAX_REDIRECTS = 5;
+const REQUEST_TIMEOUT_MS = 30_000;
 
-function cacheGet(url: string): string | undefined {
+interface CacheEntry {
+  text: string;
+  contentType: string;
+  finalUrl: string;
+  ts: number;
+}
+
+const cache = new Map<string, CacheEntry>();
+
+function cacheGet(url: string): CacheEntry | undefined {
   const hit = cache.get(url);
   if (!hit) return undefined;
   if (Date.now() - hit.ts > CACHE_TTL_MS) {
@@ -18,11 +29,11 @@ function cacheGet(url: string): string | undefined {
   }
   cache.delete(url);
   cache.set(url, hit);
-  return hit.text;
+  return hit;
 }
 
-function cacheSet(url: string, text: string): void {
-  cache.set(url, { text, ts: Date.now() });
+function cacheSet(url: string, entry: Omit<CacheEntry, "ts">): void {
+  cache.set(url, { ...entry, ts: Date.now() });
   while (cache.size > CACHE_MAX) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
@@ -33,9 +44,6 @@ function cacheSet(url: string, text: string): void {
 async function assertPublicHost(hostname: string): Promise<void> {
   const host = hostname.replace(/^\[|\]$/g, "");
   if (isPrivateAddress(host)) throw new Error(`Blocked private/loopback address: ${hostname}`);
-  if (host === "localhost" || host.endsWith(".localhost")) {
-    throw new Error(`Blocked private/loopback address: ${hostname}`);
-  }
   let addresses: Array<{ address: string }>;
   try {
     addresses = await dns.lookup(host, { all: true });
@@ -47,6 +55,70 @@ async function assertPublicHost(hostname: string): Promise<void> {
       throw new Error(`Blocked: ${hostname} resolves to a private address (${address}).`);
     }
   }
+}
+
+async function fetchWithPolicy(
+  initialUrl: URL,
+  allowPrivateNetwork: boolean
+): Promise<{ response: Response; finalUrl: string }> {
+  const headers = {
+    "User-Agent": `${SERVER_NAME}/${VERSION} (+https://github.com/providcc/local-code-mcp)`,
+    Accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5",
+  };
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+
+  if (allowPrivateNetwork) {
+    const response = await fetch(initialUrl, { redirect: "follow", signal, headers });
+    return { response, finalUrl: response.url || initialUrl.toString() };
+  }
+
+  let current = initialUrl;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicHost(current.hostname);
+    const response = await fetch(current, { redirect: "manual", signal, headers });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location) return { response, finalUrl: current.toString() };
+      if (hop === MAX_REDIRECTS) throw new Error(`Too many redirects (max ${MAX_REDIRECTS}).`);
+      const next = new URL(location, current);
+      if (next.protocol !== "http:" && next.protocol !== "https:") {
+        throw new Error(`Blocked redirect to unsupported protocol: ${next.protocol}`);
+      }
+      await response.body?.cancel().catch(() => {});
+      current = next;
+      continue;
+    }
+    return { response, finalUrl: response.url || current.toString() };
+  }
+  throw new Error(`Too many redirects (max ${MAX_REDIRECTS}).`);
+}
+
+async function readBoundedBody(response: Response, maxBytes: number): Promise<Buffer> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`Response too large (${declared} bytes > ${maxBytes}).`);
+  }
+  if (!response.body) return Buffer.alloc(0);
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(`Response too large (>${maxBytes} bytes).`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
 }
 
 export const WebFetchTool = buildTool({
@@ -80,38 +152,38 @@ followed. Auto-approved, no user confirmation.`,
     const maxChars = MaxChars ?? 100_000;
     const cached = !NoCache ? cacheGet(parsed.toString()) : undefined;
     if (cached !== undefined) {
-      return textResult(
-        `URL: ${parsed.toString()} (cached)\n\n${cached.length > maxChars ? `${cached.slice(0, maxChars)}\n... [truncated at ${maxChars} chars]` : cached}`
-      );
+      const finalLine = cached.finalUrl && cached.finalUrl !== parsed.toString() ? `\nFinal URL: ${cached.finalUrl}` : "";
+      const shown =
+        cached.text.length > maxChars
+          ? `${cached.text.slice(0, maxChars)}\n... [truncated at ${maxChars} chars]`
+          : cached.text;
+      return textResult(`URL: ${parsed.toString()} (cached)${finalLine}\nContent-Type: ${cached.contentType || "unknown"}\n\n${shown}`);
     }
 
     let response: Response;
+    let finalUrl: string;
     try {
-      response = await fetch(parsed, {
-        redirect: "follow",
-        signal: AbortSignal.timeout(30_000),
-        headers: {
-          "User-Agent": "local-code-mcp/1.0 (+https://github.com/providcc/local-code-mcp)",
-          Accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5",
-        },
-      });
+      ({ response, finalUrl } = await fetchWithPolicy(parsed, ctx.config.allowPrivateNetwork));
     } catch (err) {
       return errorResult(`Fetch failed for ${parsed.toString()}: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (!response.ok) {
-      return errorResult(`HTTP ${response.status} ${response.statusText} for ${parsed.toString()}`);
+      await response.body?.cancel().catch(() => {});
+      return errorResult(`HTTP ${response.status} ${response.statusText} for ${finalUrl}`);
     }
 
     const contentType = response.headers.get("content-type") ?? "";
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > MAX_BODY_BYTES) {
-      return errorResult(`Response too large (${buffer.length} bytes > ${MAX_BODY_BYTES}).`);
+    let buffer: Buffer;
+    try {
+      buffer = await readBoundedBody(response, MAX_BODY_BYTES);
+    } catch (err) {
+      return errorResult(err instanceof Error ? err.message : String(err));
     }
     const raw = buffer.toString("utf8");
 
     let content: string;
     if (contentType.includes("html") || /^\s*<(!doctype|html)/i.test(raw)) {
-      content = htmlToMarkdown(raw, response.url || parsed.toString());
+      content = htmlToMarkdown(raw, finalUrl);
     } else if (
       contentType.includes("json") ||
       contentType.includes("text/") ||
@@ -124,9 +196,9 @@ followed. Auto-approved, no user confirmation.`,
     }
 
     if (!content.trim()) content = "(empty response)";
-    cacheSet(parsed.toString(), content);
-    const finalUrl = response.url && response.url !== parsed.toString() ? `\nFinal URL: ${response.url}` : "";
+    cacheSet(parsed.toString(), { text: content, contentType, finalUrl });
+    const finalLine = finalUrl && finalUrl !== parsed.toString() ? `\nFinal URL: ${finalUrl}` : "";
     const shown = content.length > maxChars ? `${content.slice(0, maxChars)}\n... [truncated at ${maxChars} chars]` : content;
-    return textResult(`URL: ${parsed.toString()}${finalUrl}\nContent-Type: ${contentType || "unknown"}\n\n${shown}`);
+    return textResult(`URL: ${parsed.toString()}${finalLine}\nContent-Type: ${contentType || "unknown"}\n\n${shown}`);
   },
 });

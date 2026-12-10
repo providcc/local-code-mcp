@@ -180,7 +180,12 @@ test("mcp: file tools round-trip (list, write, view, edit, multi-edit)", async (
     assert.match(textOf(created), /created/);
 
     const refused = await server.callTool("write_to_file", { TargetFile: file, Content: "nope" });
+    assert.equal(refused.isError, true);
     assert.match(textOf(refused), /Refusing to overwrite/);
+
+    const notDir = await server.callTool("list_dir", { DirectoryPath: file });
+    assert.equal(notDir.isError, true);
+    assert.match(textOf(notDir), /Not a directory/);
 
     const overwritten = await server.callTool("write_to_file", { TargetFile: file, Content: "line1\nline2\nline3\n", Overwrite: true });
     assert.match(textOf(overwritten), /overwrote/);
@@ -310,17 +315,20 @@ test("mcp: command execution, background status, stdin and task management", asy
     assert.match(syncText, new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 
     const bg = await server.callTool("run_command", {
-      CommandLine: "printf 'start\\n'; sleep 5; printf 'done\\n'",
+      CommandLine: "printf 'start\\n'; sleep 0.4; printf 'middle\\n'; sleep 5; printf 'done\\n'",
       Cwd: dir,
-      WaitMsBeforeAsync: 100,
+      WaitMsBeforeAsync: 200,
     });
     const bgText = textOf(bg);
     assert.match(bgText, /status: background/);
+    assert.match(bgText, /start/);
     const commandId = bgText.match(/command_id: (cmd-\d+)/)?.[1];
     assert.ok(commandId, `command_id missing in: ${bgText}`);
 
-    const running = await server.callTool("command_status", { CommandId: commandId, WaitDurationSeconds: 0 });
-    assert.match(textOf(running), /status: running/);
+    const running = await server.callTool("command_status", { CommandId: commandId, WaitDurationSeconds: 1 });
+    const runningText = textOf(running);
+    assert.match(runningText, /status: running/);
+    assert.doesNotMatch(runningText, /\bstart\b/, "command_status should not repeat output already returned by run_command");
 
     const cancelled = await server.callTool("manage_task", { Action: "cancel", TaskId: commandId });
     assert.match(textOf(cancelled), /Terminated/);
@@ -401,12 +409,27 @@ test("mcp: deny globs and read-only mode", async () => {
   fs.mkdirSync(path.join(dir, "secret"), { recursive: true });
   fs.writeFileSync(path.join(dir, "secret", "token.txt"), "top-secret\n");
 
-  const denied = startServer({ args: ["--deny", "**/secret/**"] });
+  const denied = startServer({ args: ["--root", dir, "--deny", "**/secret/**"] });
   try {
     await denied.initialize();
     const result = await denied.callTool("view_file", { AbsolutePath: path.join(dir, "secret", "token.txt") });
     assert.equal(result.isError, true);
     assert.match(textOf(result), /denied/i);
+
+    const found = await denied.callTool("find_by_name", { SearchDirectory: dir, Pattern: "*.txt" });
+    assert.doesNotMatch(textOf(found), /token\.txt/);
+
+    const grepped = await denied.callTool("grep_search", { SearchPath: dir, Query: "top-secret" });
+    assert.match(textOf(grepped), /No matches/);
+    assert.doesNotMatch(textOf(grepped), /token\.txt/);
+
+    const cmdInRoot = await denied.callTool("run_command", { CommandLine: "pwd", WaitMsBeforeAsync: 5000 });
+    assert.equal(cmdInRoot.isError, undefined);
+    assert.match(textOf(cmdInRoot), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+
+    const pyInRoot = await denied.callTool("run_python", { Code: "import os; print(os.getcwd())" });
+    assert.equal(pyInRoot.isError, undefined);
+    assert.match(textOf(pyInRoot), new RegExp(dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   } finally {
     await denied.close();
   }

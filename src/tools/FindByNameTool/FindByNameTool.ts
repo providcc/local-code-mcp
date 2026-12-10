@@ -50,7 +50,11 @@ relative path, newest first. VCS metadata directories (.git etc.) are skipped. A
       maxDepth: MaxDepth ?? 10,
       skipDirNames: VCS_SKIP_DIRS,
       deadline: Date.now() + 20_000,
+      shouldEnterDirectory(entry) {
+        return !ctx.policy.isDeniedPath(entry.path);
+      },
       onEntry(entry) {
+        if (ctx.policy.isDeniedPath(entry.path)) return;
         if (type === "file" && entry.isDirectory) return;
         if (type === "directory" && !entry.isDirectory) return;
         const target = matchPath ? entry.relative.split(path.sep).join("/") : entry.name;

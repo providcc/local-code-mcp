@@ -49,7 +49,8 @@ directory. Results are capped (default 50). Auto-approved.`,
     }
 
     const home = realHomeDir();
-    const root = SearchDirectory ? ctx.policy.resolve(SearchDirectory, { mustExist: true }) : home;
+    const defaultRoot = ctx.policy.isAllowedPath(home) ? home : ctx.config.baseDir;
+    const root = ctx.policy.resolve(SearchDirectory ?? defaultRoot, { mustExist: true });
     if (!fs.statSync(root).isDirectory()) return errorResult(`SearchDirectory is not a directory: ${root}`);
     const searchingHome = path.resolve(root) === path.resolve(home);
     const maxResults = MaxResults ?? 50;
@@ -64,11 +65,13 @@ directory. Results are capped (default 50). Auto-approved.`,
       deadline: Date.now() + 20_000,
       ...(searchingHome ? { skipDirNames: HOME_SEARCH_SKIP_DIRS } : {}),
       shouldEnterDirectory(entry) {
+        if (ctx.policy.isDeniedPath(entry.path)) return false;
         if (patternMentionsDot) return true;
         return !entry.name.startsWith(".");
       },
       onEntry(entry) {
         if (!entry.isDirectory || entry.isSymbolicLink) return;
+        if (ctx.policy.isDeniedPath(entry.path)) return;
         if (!patternMentionsDot && entry.name.startsWith(".")) return;
 
         const folderOk = FolderPattern ? matchGlob(entry.name, FolderPattern, true) : true;

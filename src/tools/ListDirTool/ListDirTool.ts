@@ -1,4 +1,4 @@
-import { buildTool, textResult } from "../../Tool.js";
+import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,7 +26,7 @@ The path may contain ~, $HOME or other environment variables; they are expanded.
     const dir = ctx.policy.resolve(DirectoryPath, { mustExist: true });
     const stat = fs.statSync(dir);
     if (!stat.isDirectory()) {
-      return textResult(`Not a directory: ${dir}. Use view_file to read a file.`);
+      return errorResult(`Not a directory: ${dir}. Use view_file to read a file.`);
     }
 
     let entries: fs.Dirent[];

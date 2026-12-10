@@ -12,7 +12,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const serverEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "dist", "index.js");
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const serverEntry = path.join(repoRoot, "dist", "index.js");
 const transport = new StdioClientTransport({ command: process.execPath, args: [serverEntry] });
 const client = new Client({ name: "smoke-client", version: "1.0.0" });
 
@@ -45,8 +46,8 @@ const tmpFile = path.join(os.tmpdir(), `local-code-mcp-smoke-${crypto.randomByte
 show("list_dir(home)", (await call("list_dir", { DirectoryPath: home })).text, 300);
 show("view_file(/etc/hosts)", (await call("view_file", { AbsolutePath: "/etc/hosts", EndLine: 8 })).text);
 show(
-  "grep_search(simple-code-mcp)",
-  (await call("grep_search", { SearchPath: "/Users/linbin/simple-code-mcp/src", Query: "registerTool", MaxResults: 5 })).text
+  "grep_search(repo src)",
+  (await call("grep_search", { SearchPath: path.join(repoRoot, "src"), Query: "registerTool", MaxResults: 5 })).text
 );
 
 show(
@@ -59,7 +60,7 @@ show(
   ).text
 );
 show("run_python", (await call("run_python", { Code: "import platform, os\nprint(platform.machine(), os.getcwd())" })).text);
-show("find_folders", (await call("find_folders", { FolderPattern: "simple-code-mcp" })).text, 300);
+show("find_folders", (await call("find_folders", { FolderPattern: "local-code-mcp" })).text, 300);
 
 show("write_to_file", (await call("write_to_file", { TargetFile: tmpFile, Content: "alpha\nbeta\ngamma\n" })).text);
 show(

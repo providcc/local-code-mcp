@@ -2,11 +2,23 @@ import fs from "node:fs";
 import path from "node:path";
 import { redactSecrets } from "./text.js";
 
-const SENSITIVE_KEYS = new Set(["Content", "TargetContent", "ReplacementContent", "ReplacementChunks", "Code", "CommandLine"]);
+const SENSITIVE_KEYS = new Set([
+  "Content",
+  "TargetContent",
+  "ReplacementContent",
+  "ReplacementChunks",
+  "Code",
+  "CommandLine",
+  "Input",
+]);
 
 function sanitizeValue(key: string, value: unknown): unknown {
   if (SENSITIVE_KEYS.has(key)) {
     if (typeof value === "string") return `[${value.length} chars]`;
+  }
+  if (key === "Env" && value && typeof value === "object" && !Array.isArray(value)) {
+    const keys = Object.keys(value as Record<string, unknown>);
+    return `[${keys.length} env var(s): ${keys.join(", ")}]`;
   }
   if (typeof value === "string") return redactSecrets(value);
   if (Array.isArray(value)) {

@@ -288,6 +288,7 @@ export class TaskManager {
     if (record.status !== "running") {
       return `${record.id} is already ${record.status} (exit=${record.exitCode ?? "-"}).`;
     }
+    if (record.timeout) clearTimeout(record.timeout);
     record.status = "stopped";
     record.endedAt = Date.now();
     this.notifyWaiters(record);

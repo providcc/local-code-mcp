@@ -33,9 +33,10 @@ ${DEFAULT_LINES} lines per call and can be read in windows. Auto-approved, no us
     const stat = fs.statSync(filePath);
     if (stat.isDirectory()) return errorResult(`${filePath} is a directory. Use list_dir instead.`);
     if (!stat.isFile()) return errorResult(`${filePath} is not a regular file.`);
-    if (stat.size > ctx.config.maxReadBytes) {
+    const hardLimit = Math.max(ctx.config.maxReadBytes, ctx.config.maxImageBytes);
+    if (stat.size > hardLimit) {
       return errorResult(
-        `File is too large to view (${formatBytes(stat.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}). Use grep_search or run_command (head/tail/sed) to inspect parts of it.`
+        `File is too large to view (${formatBytes(stat.size)} > limit ${formatBytes(hardLimit)}). Use grep_search or run_command (head/tail/sed) to inspect parts of it.`
       );
     }
 
@@ -53,6 +54,12 @@ ${DEFAULT_LINES} lines per call and can be read in windows. Auto-approved, no us
           { type: "image", data: buffer.toString("base64"), mimeType: image.mimeType },
         ],
       };
+    }
+
+    if (stat.size > ctx.config.maxReadBytes) {
+      return errorResult(
+        `File is too large to view (${formatBytes(stat.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}). Use grep_search or run_command (head/tail/sed) to inspect parts of it.`
+      );
     }
 
     if (looksBinary(buffer)) {

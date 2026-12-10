@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-10
+
+### Fixed
+
+- `applyEdit`: compute actual edited line numbers, `lineDelta`, and context snippets from matched offsets rather than the outer `StartLine`..`EndLine` window.
+- `multi_replace_file_content`: preserve original 1-based chunk indices in summaries/errors and validate `EndLine >= StartLine` before overlap checks.
+- `view_file`: check `maxImageBytes` (20 MB) before `maxReadBytes` (16 MB) for images, and allow UTF-16LE/BE BOM text files through `looksBinary`.
+- `write_to_file`, `list_dir`, `grep_search`: return `isError: true` consistently for error outcomes (overwrite refusal, non-directory, invalid regex, ripgrep exit code 2) and use `countLines` in `write_to_file`.
+- `run_command` / `command_status`: advance the incremental read cursor in `run_command` so backgrounded commands do not duplicate initial output on the first `command_status` poll.
+- `run_command`, `run_python`, `find_folders`: fall back to `baseDir` when `--root` excludes `$HOME` and `Cwd`/`SearchDirectory` is omitted.
+- `PathPolicy` & search tools: enforce `denyGlobs` across `grep_search` (both `rg` and JS fallback), `find_by_name`, and `find_folders`, with case-insensitive matching on macOS/Windows; fix ripgrep context line cap and add `ContextLines` support to the JS fallback.
+- `web_fetch`: validate every redirect hop against private addresses when `--block-private-network` is enabled, enforce streaming body size limits, expand `isPrivateAddress` to cover CGNAT (`100.64.0.0/10`) and full IPv6 link-local (`fe80::/10`), and use package `VERSION` in `User-Agent`.
+- `TaskManager`, `ToolUseContext`, `AuditLog`: clear timeout timers on `terminate()`, lazily create and clean up empty session output directories, and redact `Input` and `Env` values in audit logs.
+- `examples/smoke-client.mjs`: remove hardcoded local paths and point to the repository itself.
+
+## [1.0.1] - 2026-12-10
+
+### Changed
+
+- English-only README with updated Gemini App UI setup labels.
+- Report server version dynamically from `package.json`.
+
 ## [1.0.0] - 2026-12-10
 
 ### Added

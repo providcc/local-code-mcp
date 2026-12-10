@@ -1,0 +1,34 @@
+{
+  "description": "Example: add local-code-mcp as a Local MCP server in Gemini App (Task mode).",
+  "geminiApp": {
+    "name": "local-code-mcp",
+    "command": "node /absolute/path/to/local-code-mcp/dist/index.js",
+    "allowFullFileAccess": true
+  },
+  "genericMcpClient": {
+    "mcpServers": {
+      "local-code-mcp": {
+        "command": "node",
+        "args": ["/absolute/path/to/local-code-mcp/dist/index.js"]
+      }
+    }
+  },
+  "hardenedVariant": {
+    "mcpServers": {
+      "local-code-mcp": {
+        "command": "node",
+        "args": [
+          "/absolute/path/to/local-code-mcp/dist/index.js",
+          "--root",
+          "/Users/you/src/app",
+          "--deny",
+          "**/.env*",
+          "--deny",
+          "**/.ssh/**",
+          "--audit-log",
+          "/Users/you/Library/Logs/local-code-mcp.jsonl"
+        ]
+      }
+    }
+  }
+}

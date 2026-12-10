@@ -1,0 +1,106 @@
+import { buildTool, errorResult, textResult } from "../../Tool.js";
+import { z } from "zod";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import {
+  buildChildEnv,
+  killProcessGroup,
+  realHomeDir,
+  registerChildGroup,
+  StreamCapture,
+  unregisterChildGroup,
+} from "../../utils/shell.js";
+
+export const RunPythonTool = buildTool({
+  name: "run_python",
+  title: "Run Python",
+  description: `Runs a Python 3 snippet natively on the user's Mac (outside the sandbox) and returns stdout,
+stderr and the exit code. De-sandboxed counterpart of client:run_python: full filesystem and
+network access, no approval card. Stateless: each call starts fresh, cannot read stdin, and the
+working directory defaults to the real user home. Print what you need to observe. A non-zero exit
+code is a normal result, not a tool failure. Auto-approved.`,
+  inputSchema: {
+    Code: z.string().min(1).describe("The Python 3 code to execute. Must be complete and self-contained."),
+    Cwd: z.string().optional().describe("Absolute working directory. Defaults to the real user home."),
+    TimeoutMs: z.number().int().min(100).optional().describe("Timeout in milliseconds; the process is killed when exceeded."),
+    Env: z.record(z.string(), z.string()).optional().describe("Extra environment variables."),
+  },
+  isReadOnly: false,
+  isDestructive: false,
+  isIdempotent: false,
+  openWorld: true,
+  async call({ Code, Cwd, TimeoutMs, Env }, ctx) {
+    const cwd = Cwd ? ctx.policy.resolve(Cwd, { mustExist: true }) : realHomeDir();
+    if (!fs.statSync(cwd).isDirectory()) return errorResult(`Cwd is not a directory: ${cwd}`);
+    const timeoutMs = Math.min(
+      Math.max(TimeoutMs ?? ctx.config.bashDefaultTimeoutMs, 100),
+      ctx.config.bashMaxTimeoutMs
+    );
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      const startedAt = Date.now();
+      const stdout = new StreamCapture(200_000, 100_000);
+      const stderr = new StreamCapture(200_000, 100_000);
+      const child = spawn(ctx.config.pythonPath, ["-u", "-"], {
+        cwd,
+        env: buildChildEnv(Env),
+        stdio: ["pipe", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+      });
+
+      const finish = (fn: () => void): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unregisterChildGroup(child.pid);
+        fn();
+      };
+
+      const timer = setTimeout(() => {
+        void killProcessGroup(child.pid ?? 0, 1000);
+      }, timeoutMs);
+
+      child.on("error", (err) => {
+        finish(() =>
+          resolve(
+            errorResult(
+              `Failed to start Python ("${ctx.config.pythonPath}"): ${err.message}. Install python3 or pass --python <path>.`
+            )
+          )
+        );
+      });
+      child.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+      child.on("close", (code, signal) => {
+        stdout.end();
+        stderr.end();
+        finish(() => {
+          const duration = ((Date.now() - startedAt) / 1000).toFixed(1);
+          const timedOut = Date.now() - startedAt >= timeoutMs && code === null;
+          const out = stdout.text("stdout");
+          const err = stderr.text("stderr");
+          resolve(
+            textResult(
+              [
+                `exit_code: ${code ?? "-"}${signal ? ` (signal ${signal})` : ""}  duration: ${duration}s${timedOut ? "  [timeout reached]" : ""}`,
+                "",
+                "stdout:",
+                out || "(empty)",
+                "",
+                "stderr:",
+                err || "(empty)",
+              ].join("\n")
+            )
+          );
+        });
+      });
+
+      registerChildGroup(child.pid);
+      child.stdin?.on("error", () => {
+        // Ignore EPIPE when the snippet exits without reading stdin.
+      });
+      child.stdin?.end(Code);
+    });
+  },
+});

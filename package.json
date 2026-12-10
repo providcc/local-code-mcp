@@ -1,0 +1,68 @@
+{
+  "name": "local-code-mcp",
+  "version": "1.0.0",
+  "description": "De-sandboxed local coding MCP server for Gemini App Task mode and any MCP client: full file access, shell, background tasks, Python and web fetch on macOS.",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "local-code-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/providcc/local-code-mcp.git"
+  },
+  "homepage": "https://github.com/providcc/local-code-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/providcc/local-code-mcp/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test tests/unit.test.mjs tests/mcp.test.mjs",
+    "prepack": "npm run clean && npm run build"
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "gemini",
+    "gemini-app",
+    "task-mode",
+    "local-mcp",
+    "coding-agent",
+    "ai-agent",
+    "agent-tools",
+    "sandbox",
+    "de-sandbox",
+    "file-access",
+    "file-editing",
+    "shell",
+    "terminal",
+    "background-tasks",
+    "python",
+    "macos",
+    "npx",
+    "yolo"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

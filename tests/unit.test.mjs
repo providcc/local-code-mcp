@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { expandPathVariables, PathPolicy } from "../dist/utils/pathPolicy.js";
+import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.js";
+import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
+import { StreamCapture, realHomeDir, buildChildEnv } from "../dist/utils/shell.js";
+import { htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
+import { isPrivateAddress } from "../dist/utils/net.js";
+import { formatBytes, countLines } from "../dist/utils/file.js";
+import { TodoStore } from "../dist/utils/todos.js";
+import { parseConfig, ALL_TOOLS } from "../dist/context/config.js";
+
+function tmpDir(prefix = "local-code-mcp-unit-") {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+test("unit: glob matching", () => {
+  assert.ok(globToRegExp("**/*.{ts,tsx}").test("src/tools/Read.ts"));
+  assert.ok(!globToRegExp("**/*.{ts,tsx}").test("src/tools/Read.js"));
+  assert.ok(matchGlob("MyProject", "my*", true));
+  assert.ok(globToRegExp("src/**/test_*.py").test("src/a/b/test_x.py"));
+  assert.ok(globToRegExp("a?c").test("abc"));
+  assert.ok(globToRegExp("[abc]d").test("bd"));
+  assert.ok(!hasLiteralContent("*"));
+  assert.ok(!hasLiteralContent("?*"));
+  assert.ok(hasLiteralContent("*.pdf"));
+});
+
+test("unit: path expansion and policy", () => {
+  const home = realHomeDir();
+  assert.equal(expandPathVariables("~"), home);
+  assert.equal(expandPathVariables("~/x"), path.join(home, "x"));
+  assert.equal(expandPathVariables("$HOME/y"), path.join(home, "y"));
+  assert.equal(expandPathVariables("${HOME}/z"), path.join(home, "z"));
+  assert.equal(expandPathVariables("$UNKNOWN_VAR/x"), "$UNKNOWN_VAR/x");
+
+  const root = tmpDir();
+  const outside = tmpDir("local-code-mcp-out-");
+  try {
+    fs.writeFileSync(path.join(root, "a.ts"), "1\n");
+    fs.writeFileSync(path.join(outside, "secret.txt"), "3\n");
+    fs.symlinkSync(path.join(outside, "secret.txt"), path.join(root, "escape.txt"));
+
+    const policy = new PathPolicy([root], { denyGlobs: ["**/*.pem"], baseDir: root });
+    assert.equal(policy.resolve("a.ts", { mustExist: true }), path.join(root, "a.ts"));
+    assert.throws(() => policy.resolve("escape.txt", { mustExist: true }), /outside allowed roots/);
+    assert.throws(() => policy.resolve("cert.pem"), /denied location/);
+    assert.throws(() => policy.resolve("missing.ts", { mustExist: true }), /does not exist/);
+
+    const full = new PathPolicy(["/"]);
+    assert.equal(full.resolve("/etc/hosts", { mustExist: true }), fs.realpathSync("/etc/hosts"));
+    assert.equal(full.describe().homeOverridden, process.env.HOME !== home);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("unit: edit utils line ranges, quotes and CRLF", () => {
+  const text = "alpha\nbeta\ngamma\ndelta\n";
+  const offsets = lineStartOffsets(text);
+  assert.equal(lineNumberAt(offsets, 7), 2);
+
+  const first = applyEdit(text, { startLine: 2, endLine: 3, targetContent: "beta\ngamma", replacementContent: "BETA\nGAMMA" }, "f");
+  assert.equal(first.text, "alpha\nBETA\nGAMMA\ndelta\n");
+  assert.equal(first.result.occurrences, 1);
+  assert.equal(first.result.newStartLine, 2);
+
+  assert.throws(
+    () => applyEdit("dup\ndup\n", { targetContent: "dup", replacementContent: "x" }, "f"),
+    /occurs 2 times/
+  );
+  const all = applyEdit("dup\ndup\n", { targetContent: "dup", replacementContent: "x", allowMultiple: true }, "f");
+  assert.equal(all.text, "x\nx\n");
+
+  const curly = "He said \u201chi\u201d and left.\n";
+  const quoteEdit = applyEdit(curly, { targetContent: 'said "hi"', replacementContent: 'said "hello"' }, "f");
+  assert.equal(quoteEdit.text, 'He said "hello" and left.\n');
+
+  const crlf = "one\r\ntwo\r\nthree\r\n";
+  assert.equal(detectEol(crlf), "\r\n");
+  const crlfEdit = applyEdit(crlf, { targetContent: "two\n", replacementContent: "TWO\n" }, "f");
+  assert.equal(crlfEdit.text, "one\r\nTWO\r\nthree\r\n");
+
+  assert.throws(() => applyEdit(text, { targetContent: "", replacementContent: "x" }, "f"), EditError);
+  assert.throws(
+    () => applyEdit(text, { startLine: 2, endLine: 2, targetContent: "gamma", replacementContent: "x" }, "f"),
+    /not found/
+  );
+  assert.deepEqual(normalizeForMatch("a\r\nb").normalized, "a\nb");
+});
+
+test("unit: stream capture and misc utils", () => {
+  const capture = new StreamCapture(10, 10);
+  capture.push(Buffer.from("1234567890abcdefghij"));
+  capture.end();
+  const text = capture.text("out");
+  assert.ok(text.startsWith("1234567890"));
+  assert.ok(text.includes("truncated"));
+  assert.ok(text.endsWith("ghij"));
+  assert.equal(capture.total, 20);
+
+  assert.equal(isPrivateAddress("127.0.0.1"), true);
+  assert.equal(isPrivateAddress("192.168.1.2"), true);
+  assert.equal(isPrivateAddress("8.8.8.8"), false);
+  assert.equal(isPrivateAddress("::1"), true);
+  assert.equal(isPrivateAddress("localhost"), true);
+
+  assert.equal(formatBytes(2048), "2.0 KB");
+  assert.equal(countLines("a\nb\n"), 2);
+  assert.equal(truncateMiddle("x".repeat(100), 30).includes("truncated"), true);
+  assert.match(htmlToMarkdown("<html><title>T</title><body><h1>Hi</h1><p>Hello <b>world</b></p><a href='/x'>link</a></body></html>", "https://e.com"), /# Hi/);
+
+  const env = buildChildEnv();
+  assert.equal(env.HOME, realHomeDir());
+});
+
+test("unit: todo store", () => {
+  const store = new TodoStore();
+  store.replace([
+    { content: "a", status: "pending" },
+    { content: "b", status: "in_progress" },
+  ]);
+  assert.equal(store.summary().inProgress, 1);
+  assert.match(store.format(), /\[~\] b/);
+  assert.throws(() => store.replace(new Array(201).fill({ content: "x", status: "pending" })), /Too many todos/);
+});
+
+test("unit: config defaults are permissive", () => {
+  const config = parseConfig([], {});
+  assert.deepEqual(config.roots, ["/"]);
+  assert.equal(config.autoApprove, true);
+  assert.equal(config.readOnly, false);
+  assert.deepEqual(config.denyGlobs, []);
+  assert.equal(config.disabledTools.size, 0);
+  assert.equal(ALL_TOOLS.length, 16);
+
+  const strict = parseConfig(["--read-only", "--no-shell", "--no-network", "--deny", "**/.ssh/**"], {});
+  assert.ok(strict.disabledTools.has("write_to_file"));
+  assert.ok(strict.disabledTools.has("run_command"));
+  assert.ok(strict.disabledTools.has("run_python"));
+  assert.ok(strict.disabledTools.has("web_fetch"));
+  assert.deepEqual(strict.denyGlobs, ["**/.ssh/**"]);
+
+  assert.throws(() => parseConfig(["--bogus"], {}), /Unknown option/);
+});

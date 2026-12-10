@@ -1,0 +1,100 @@
+import { buildTool, errorResult, textResult, type ToolResult } from "../../Tool.js";
+import { z } from "zod";
+import fs from "node:fs";
+import { decodeText, detectImage, formatBytes, isBlockedDevicePath, looksBinary } from "../../utils/file.js";
+
+const DEFAULT_LINES = 2000;
+const MAX_LINE_CHARS = 2000;
+
+export const ViewFileTool = buildTool({
+  name: "view_file",
+  title: "View file",
+  description: `Views a file from the local filesystem, de-sandboxed (any path, no connected folder needed).
+Text/code files are returned with line numbers ("<line>\u2192<content>", 1-indexed) so they can be
+referenced in replace_file_content/multi_replace_file_content. Images (PNG/JPEG/GIF/WebP) are
+attached as image content. Omit StartLine/EndLine for the whole file; large files are capped at
+${DEFAULT_LINES} lines per call and can be read in windows. Auto-approved, no user confirmation.`,
+  inputSchema: {
+    AbsolutePath: z
+      .string()
+      .min(1)
+      .describe("The absolute path to the file to view. May contain environment variables such as $HOME."),
+    StartLine: z.number().int().min(1).optional().describe("Optional. Starting line to view, 1-indexed, inclusive."),
+    EndLine: z.number().int().min(1).optional().describe("Optional. Ending line to view, 1-indexed, inclusive."),
+  },
+  isReadOnly: true,
+  isDestructive: false,
+  isIdempotent: true,
+  openWorld: false,
+  async call({ AbsolutePath, StartLine, EndLine }, ctx): Promise<ToolResult> {
+    const filePath = ctx.policy.resolve(AbsolutePath, { mustExist: true, tryMacScreenshot: true });
+    if (isBlockedDevicePath(filePath)) return errorResult(`Refusing to read special device file: ${filePath}`);
+
+    const stat = fs.statSync(filePath);
+    if (stat.isDirectory()) return errorResult(`${filePath} is a directory. Use list_dir instead.`);
+    if (!stat.isFile()) return errorResult(`${filePath} is not a regular file.`);
+    if (stat.size > ctx.config.maxReadBytes) {
+      return errorResult(
+        `File is too large to view (${formatBytes(stat.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}). Use grep_search or run_command (head/tail/sed) to inspect parts of it.`
+      );
+    }
+
+    const buffer = fs.readFileSync(filePath);
+    if (buffer.length === 0) return textResult(`${filePath} (empty file)`);
+
+    const image = detectImage(buffer);
+    if (image) {
+      if (stat.size > ctx.config.maxImageBytes) {
+        return errorResult(`Image is too large (${formatBytes(stat.size)} > ${formatBytes(ctx.config.maxImageBytes)}).`);
+      }
+      return {
+        content: [
+          { type: "text", text: `${filePath} (${image.mimeType}, ${formatBytes(stat.size)})` },
+          { type: "image", data: buffer.toString("base64"), mimeType: image.mimeType },
+        ],
+      };
+    }
+
+    if (looksBinary(buffer)) {
+      return errorResult(`${filePath} appears to be a binary file (${formatBytes(stat.size)}). Use run_command with a decoder if you need its contents.`);
+    }
+
+    let text: string;
+    try {
+      text = decodeText(buffer);
+    } catch (err) {
+      return errorResult(`${filePath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    const lines = text.split(/\r?\n/);
+    if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+    const total = lines.length;
+    const start = StartLine ?? 1;
+    const requestedEnd = EndLine ?? total;
+    if (start > total) return errorResult(`StartLine ${start} is beyond the end of ${filePath} (${total} lines).`);
+    const end = Math.min(requestedEnd, total);
+    if (end < start) return errorResult(`EndLine (${EndLine}) must be >= StartLine (${start}).`);
+
+    const window = Math.min(end - start + 1, DEFAULT_LINES);
+    const windowEnd = start + window - 1;
+    const out: string[] = [];
+    for (let n = start; n <= windowEnd; n++) {
+      let line = lines[n - 1] ?? "";
+      if (line.length > MAX_LINE_CHARS) line = `${line.slice(0, MAX_LINE_CHARS)}... [line truncated]`;
+      out.push(`${String(n).padStart(6)}\u2192${line}`);
+    }
+
+    const notes: string[] = [];
+    if (windowEnd < end) {
+      notes.push(`... [showing lines ${start}-${windowEnd} of ${end} requested; call again with StartLine=${windowEnd + 1}]`);
+    }
+    if (end < total) notes.push(`... [file has ${total} lines total; EndLine=${end} of ${total}]`);
+
+    let body = out.join("\n");
+    const budget = ctx.config.maxOutputChars;
+    if (body.length > budget) {
+      body = `${body.slice(0, budget)}\n... [output truncated at ${budget} chars; read a smaller line range]`;
+    }
+    return textResult([`${filePath} (lines ${start}-${windowEnd} of ${total})`, body, ...notes].filter(Boolean).join("\n"));
+  },
+});

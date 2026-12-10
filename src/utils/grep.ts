@@ -1,0 +1,170 @@
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
+import { augmentPath } from "./shell.js";
+import { decodeText, looksBinary } from "./file.js";
+import { matchGlob } from "./glob.js";
+import { walkDirectory } from "./walk.js";
+import { VCS_SKIP_DIRS } from "../constants/version.js";
+
+export interface GrepOptions {
+  root: string;
+  query: string;
+  isRegex: boolean;
+  caseInsensitive: boolean;
+  include?: string;
+  exclude?: string;
+  maxResults: number;
+  contextLines: number;
+}
+
+export interface GrepResult {
+  output: string;
+  engine: "rg" | "js";
+  truncated: boolean;
+  note?: string;
+}
+
+let rgPathCache: string | null | undefined;
+
+export function findRipgrep(): string | null {
+  if (rgPathCache !== undefined) return rgPathCache;
+  const pathValue = augmentPath();
+  for (const dir of pathValue.split(":")) {
+    if (!dir) continue;
+    const candidate = path.join(dir, "rg");
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        rgPathCache = candidate;
+        return candidate;
+      }
+    } catch {
+      // Ignore.
+    }
+  }
+  const probe = spawnSync("rg", ["--version"], { encoding: "utf8", env: { ...process.env, PATH: pathValue } });
+  rgPathCache = probe.status === 0 ? "rg" : null;
+  return rgPathCache;
+}
+
+async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepResult> {
+  const args = [
+    "--line-number",
+    "--no-heading",
+    "--color",
+    "never",
+    "--with-filename",
+    "--max-columns",
+    "500",
+    "--max-columns-preview",
+    "--no-messages",
+  ];
+  if (!options.isRegex) args.push("--fixed-strings");
+  if (options.caseInsensitive) args.push("--ignore-case");
+  if (options.contextLines > 0) args.push("-C", String(options.contextLines));
+  if (options.include) args.push("--glob", options.include);
+  if (options.exclude) args.push("--glob", `!${options.exclude}`);
+  args.push("-e", options.query, "--", options.root);
+
+  return await new Promise<GrepResult>((resolve, reject) => {
+    const child = spawn(binary, args, { env: { ...process.env, PATH: augmentPath() } });
+    const decoder = new StringDecoder("utf8");
+    let out = "";
+    let err = "";
+    let truncated = false;
+    const cap = 8 * 1024 * 1024;
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (truncated) return;
+      out += decoder.write(chunk);
+      if (out.length > cap) {
+        truncated = true;
+        out = out.slice(0, cap);
+        child.kill("SIGTERM");
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (err.length < 64 * 1024) err += chunk.toString("utf8");
+    });
+    child.on("error", reject);
+    child.on("close", (code) => {
+      out += decoder.end();
+      if (code === 2 && !truncated) {
+        resolve({ output: err.trim() || "ripgrep failed.", engine: "rg", truncated: false, note: "rg-error" });
+        return;
+      }
+      const lines = out.split(/\r?\n/).filter(Boolean);
+      const kept = lines.slice(0, options.maxResults + options.contextLines * options.maxResults);
+      resolve({
+        output: kept.join("\n"),
+        engine: "rg",
+        truncated: truncated || lines.length > kept.length,
+      });
+    });
+  });
+}
+
+function runJsFallback(options: GrepOptions): GrepResult {
+  const regex = options.isRegex
+    ? new RegExp(options.query, options.caseInsensitive ? "i" : "")
+    : undefined;
+  const needle = options.caseInsensitive ? options.query.toLowerCase() : options.query;
+  const matches: string[] = [];
+  let truncated = false;
+
+  const scanFile = (filePath: string, displayPath: string): boolean => {
+    try {
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile() || stat.size > 5 * 1024 * 1024) return true;
+      const buffer = fs.readFileSync(filePath);
+      if (looksBinary(buffer)) return true;
+      const lines = decodeText(buffer).split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        const haystack = options.caseInsensitive && !regex ? line.toLowerCase() : line;
+        const hit = regex ? regex.test(line) : haystack.includes(needle);
+        if (hit) {
+          matches.push(`${displayPath}:${i + 1}:${line.slice(0, 500)}`);
+          if (matches.length >= options.maxResults) {
+            truncated = true;
+            return false;
+          }
+        }
+      }
+    } catch {
+      // Skip unreadable file.
+    }
+    return true;
+  };
+
+  const rootStat = fs.statSync(options.root);
+  if (rootStat.isFile()) {
+    scanFile(options.root, options.root);
+  } else {
+    walkDirectory(options.root, {
+      maxDepth: 30,
+      maxEntries: 100_000,
+      skipDirNames: VCS_SKIP_DIRS,
+      deadline: Date.now() + 20_000,
+      onEntry(entry) {
+        if (entry.isDirectory) return;
+        if (options.include && !matchGlob(entry.relative.split(path.sep).join("/"), options.include)) return;
+        if (options.exclude && matchGlob(entry.relative.split(path.sep).join("/"), options.exclude)) return;
+        return scanFile(entry.path, entry.relative);
+      },
+    });
+  }
+
+  return {
+    output: matches.join("\n"),
+    engine: "js",
+    truncated,
+    note: "ripgrep not found; used the built-in scanner (regular files only, .gitignore not honored)",
+  };
+}
+
+export async function grepSearch(options: GrepOptions): Promise<GrepResult> {
+  const rg = findRipgrep();
+  if (rg) return await runRipgrep(rg, options);
+  return runJsFallback(options);
+}

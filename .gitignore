@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+npm-debug.log*
+coverage/
+.audit/
+
+# Local archives (research material, not part of this project)
+*.zip

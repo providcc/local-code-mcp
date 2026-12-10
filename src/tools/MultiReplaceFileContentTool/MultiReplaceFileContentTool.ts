@@ -1,0 +1,102 @@
+import { buildTool, errorResult, textResult } from "../../Tool.js";
+import { z } from "zod";
+import fs from "node:fs";
+import { atomicWriteFile, decodeText } from "../../utils/file.js";
+import { applyEdit, EditError } from "../shared/editUtils.js";
+
+const ChunkSchema = z.object({
+  StartLine: z.number().int().min(1),
+  EndLine: z.number().int().min(1),
+  TargetContent: z.string(),
+  ReplacementContent: z.string(),
+  AllowMultiple: z.boolean().optional(),
+});
+
+type Chunk = z.infer<typeof ChunkSchema>;
+
+export const MultiReplaceFileContentTool = buildTool({
+  name: "multi_replace_file_content",
+  title: "Multi-replace file content",
+  description: `Makes several non-contiguous edits to the same file in one atomic call. Prefer this over
+multiple replace_file_content calls when changing more than one separate block.
+ReplacementChunks is a JSON array (or a JSON string encoding one) of chunks:
+[{"StartLine":1,"EndLine":5,"TargetContent":"...","ReplacementContent":"...","AllowMultiple":false}]
+All chunks are validated first; if any fails, the file is left untouched. Line numbers refer to
+the original file. De-sandboxed and auto-approved.`,
+  inputSchema: {
+    TargetFile: z.string().min(1).describe("Absolute path of the file to edit. May contain environment variables."),
+    ReplacementChunks: z
+      .union([z.string(), z.array(ChunkSchema)])
+      .describe(
+        'A JSON array of chunks (or a string containing it). Each chunk: StartLine, EndLine, TargetContent, ReplacementContent, optional AllowMultiple.'
+      ),
+  },
+  isReadOnly: false,
+  isDestructive: true,
+  isIdempotent: false,
+  openWorld: false,
+  async call({ TargetFile, ReplacementChunks }, ctx) {
+    const filePath = ctx.policy.resolve(TargetFile, { mustExist: true });
+    if (!fs.statSync(filePath).isFile()) return errorResult(`Not a regular file: ${filePath}`);
+    const text = decodeText(fs.readFileSync(filePath));
+
+    let chunks: Chunk[];
+    if (typeof ReplacementChunks === "string") {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(ReplacementChunks);
+      } catch (err) {
+        return errorResult(
+          `ReplacementChunks is not valid JSON: ${err instanceof Error ? err.message : String(err)}. Provide a JSON array of chunks.`
+        );
+      }
+      const check = z.array(ChunkSchema).safeParse(parsed);
+      if (!check.success) return errorResult(`Invalid ReplacementChunks: ${check.error.message}`);
+      chunks = check.data;
+    } else {
+      chunks = ReplacementChunks;
+    }
+
+    if (chunks.length === 0) return errorResult("ReplacementChunks is empty; nothing to do.");
+    const ordered = [...chunks].sort((a, b) => b.StartLine - a.StartLine);
+    for (let i = 1; i < ordered.length; i++) {
+      const upper = ordered[i - 1]!;
+      const lower = ordered[i]!;
+      if (lower.EndLine >= upper.StartLine) {
+        return errorResult(
+          `Overlapping chunks: lines ${lower.StartLine}-${lower.EndLine} and ${upper.StartLine}-${upper.EndLine}. Merge them into one chunk.`
+        );
+      }
+    }
+
+    let working = text;
+    const summaries: string[] = [];
+    for (const [index, chunk] of ordered.entries()) {
+      try {
+        const { text: next, result } = applyEdit(
+          working,
+          {
+            startLine: chunk.StartLine,
+            endLine: chunk.EndLine,
+            targetContent: chunk.TargetContent,
+            replacementContent: chunk.ReplacementContent,
+            allowMultiple: chunk.AllowMultiple,
+          },
+          filePath
+        );
+        working = next;
+        summaries.push(
+          `chunk ${ordered.length - index}: lines ${result.rangeStartLine}-${result.rangeEndLine} -> ${result.newStartLine}-${result.newEndLine} (${result.occurrences} occurrence(s))`
+        );
+      } catch (err) {
+        if (err instanceof EditError) {
+          return errorResult(`No changes written. Chunk ${ordered.length - index} (StartLine ${chunk.StartLine}) failed: ${err.message}`);
+        }
+        throw err;
+      }
+    }
+
+    atomicWriteFile(filePath, working);
+    return textResult(`Edited ${filePath} atomically with ${ordered.length} chunk(s):\n${summaries.join("\n")}`);
+  },
+});

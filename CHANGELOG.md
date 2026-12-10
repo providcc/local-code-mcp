@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Pushing a `v*` tag now publishes to npm and creates or updates the GitHub Release from the
+  matching `CHANGELOG.md` section in the same workflow. The workflow skips an already published
+  npm version, so a failed release step can be retried safely.
+
 ## [1.5.1] - 2026-12-10
 
 ### Fixed

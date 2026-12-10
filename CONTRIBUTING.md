@@ -38,3 +38,20 @@ Requires Node.js >= 20.
 
 - Small, focused pull requests with a clear description and test evidence.
 - By contributing you agree your work is licensed under the MIT license.
+
+## Release
+
+1. Set the same version in `package.json` and a new `## [x.y.z] - YYYY-MM-DD` section in
+   `CHANGELOG.md`.
+2. Commit and push `main`.
+3. Create and push the release tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "local-code-mcp X.Y.Z"
+   git push origin main vX.Y.Z
+   ```
+
+The `Publish to npm` workflow then verifies the tag against `package.json`, runs typecheck, tests
+and the package smoke test, publishes to npm with provenance, and creates (or updates) the GitHub
+Release using the matching CHANGELOG section. Re-running the workflow is safe: an already
+published npm version is skipped, and the release notes are refreshed.

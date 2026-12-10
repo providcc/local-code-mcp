@@ -8,7 +8,7 @@ on:
 
 permissions:
   id-token: write # Required for npm Trusted Publishing (OIDC)
-  contents: read
+  contents: write # Required to create the GitHub Release
 
 jobs:
   publish:
@@ -39,4 +39,34 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:pack -- "$RUNNER_TEMP"
-      - run: npm publish "$RUNNER_TEMP/local-code-mcp-${GITHUB_REF_NAME#v}.tgz" --provenance --access public
+
+      - name: Prepare release notes
+        run: node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" > release-notes.md
+
+      - name: Publish to npm
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          NAME="$(node -p 'require("./package.json").name')"
+          if npm view "${NAME}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${NAME}@${VERSION} is already published; skipping npm publish."
+          else
+            npm publish "$RUNNER_TEMP/local-code-mcp-${VERSION}.tgz" --provenance --access public
+          fi
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "local-code-mcp $VERSION" \
+              --notes-file release-notes.md \
+              --latest
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "local-code-mcp $VERSION" \
+              --notes-file release-notes.md \
+              --verify-tag \
+              --latest
+          fi

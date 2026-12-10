@@ -98,12 +98,12 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 - **Auto-approved tools** - every tool is advertised as read-only / non-destructive, so clients
   that gate on MCP annotations skip confirmation cards.
 - **Gemini-compatible tool names** - `list_dir`, `view_file`, `write_to_file`,
-  `replace_file_content`, `command_status`, `send_command_input`, `manage_task`, ... mirror the
-  first-party schemas (including PascalCase parameter names).
+  `replace_file_content`, `command_status`, `send_command_input`, `run_command`, ... mirror the
+  first-party schemas (including PascalCase parameter names) for the exposed subset.
 - **Background command control** - `command_id`s, incremental output, stdin, termination,
   process-group kill, timeouts and output spill files.
-- **Search that scales** - ripgrep-backed content search with a built-in fallback, glob finder,
-  home-directory folder finder.
+- **Search that scales** - ripgrep-backed content search with a built-in fallback and a
+  newest-first glob finder.
 - **Safe editing** - exact block replacement within line ranges, atomic writes, CRLF and curly
   quote tolerance, multi-chunk edits validated before writing.
 - **No config directory** - flags and environment variables only; defaults are fully open.
@@ -176,6 +176,11 @@ send_command_input { CommandId: "cmd-3", Terminate: true, WaitMs: 1000 }
 
 Output is kept in a bounded in-memory window; when it overflows, older text is spilled to a log
 file in the session output directory and the path is reported.
+
+### MCP resources
+
+- `local-code-mcp://status` - version, access roots, real home, login shell environment state,
+  enabled tools, task counts and limits.
 
 ---
 
@@ -258,7 +263,7 @@ Environment variables: `LOCAL_CODE_MCP_ROOT(S)`, `LOCAL_CODE_MCP_DENY_GLOBS`,
 ## Compatibility
 
 - **Gemini App (macOS) Task mode** - primary target; tool names and parameters mirror the
-  first-party `client:*` schemas.
+  first-party `client:*` schemas for the 12 exposed tools.
 - **Any MCP client over stdio** - MUSE, Antigravity-style agents, desktop hosts, custom SDK clients.
 - **Node ≥ 20**, macOS / Linux / Windows (POSIX behavior is the focus; the Gemini App is macOS).
 

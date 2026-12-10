@@ -22,6 +22,7 @@ replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?.
       .describe("Set to true to overwrite an existing file. Default false: error if the file already exists."),
   },
   async call({ TargetFile, Content, Overwrite }, ctx) {
+    await ctx.ensureShellEnvForPath(TargetFile);
     const filePath = ctx.policy.resolve(TargetFile, { forWrite: true });
     const exists = fs.existsSync(filePath);
     if (exists && !Overwrite) {

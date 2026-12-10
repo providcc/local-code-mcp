@@ -34,7 +34,6 @@ Args: CommandId, Input? | Terminate?, WaitMs?. Auto-approved.`,
     const waitMs = Math.min(Math.max(WaitMs ?? 1000, 500), 10_000);
     if (hasTerminate) {
       const message = await ctx.tasks.terminate(CommandId);
-      await ctx.tasks.waitForExit(CommandId, waitMs);
       const read = ctx.tasks.readIncremental(CommandId, ctx.config.maxOutputChars);
       return textResult(`${message}\n\n${formatTaskRead(read)}`);
     }

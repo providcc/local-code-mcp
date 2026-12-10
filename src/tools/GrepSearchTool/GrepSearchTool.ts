@@ -41,14 +41,6 @@ Auto-approved, no user confirmation.`,
     const stat = fs.statSync(root);
     if (!stat.isFile() && !stat.isDirectory()) throw new Error(`SearchPath is not a file or directory: ${root}`);
 
-    if (IsRegex) {
-      try {
-        new RegExp(Query);
-      } catch (err) {
-        return errorResult(`Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-
     const result = await grepSearch({
       root,
       query: Query,
@@ -64,6 +56,9 @@ Auto-approved, no user confirmation.`,
 
     if (result.note === "rg-error") {
       return errorResult(`grep_search failed (rg): ${result.output}`);
+    }
+    if (result.note === "regex-error") {
+      return errorResult(`Invalid regular expression: ${result.output}`);
     }
 
     const header = [

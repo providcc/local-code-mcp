@@ -1,7 +1,7 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
-import { atomicWriteFile, decodeText } from "../../utils/file.js";
+import { atomicWriteFile, decodeText, formatBytes, looksBinary } from "../../utils/file.js";
 import { applyEdit, EditError } from "../shared/editUtils.js";
 
 const ChunkSchema = z.object({
@@ -32,9 +32,16 @@ the original file. Args: TargetFile, ReplacementChunks. De-sandboxed and auto-ap
       ),
   },
   async call({ TargetFile, ReplacementChunks }, ctx) {
+    await ctx.ensureShellEnvForPath(TargetFile);
     const filePath = ctx.policy.resolve(TargetFile, { mustExist: true });
-    if (!fs.statSync(filePath).isFile()) return errorResult(`Not a regular file: ${filePath}`);
-    const text = decodeText(fs.readFileSync(filePath));
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return errorResult(`Not a regular file: ${filePath}`);
+    if (stat.size > ctx.config.maxReadBytes) {
+      return errorResult(`File is too large to edit (${formatBytes(stat.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}).`);
+    }
+    const buffer = fs.readFileSync(filePath);
+    if (looksBinary(buffer)) return errorResult(`Refusing to edit binary file: ${filePath}.`);
+    const text = decodeText(buffer);
 
     let chunks: Chunk[];
     if (typeof ReplacementChunks === "string") {

@@ -1,7 +1,7 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
-import { atomicWriteFile, decodeText } from "../../utils/file.js";
+import { atomicWriteFile, decodeText, formatBytes, looksBinary } from "../../utils/file.js";
 import { applyEdit, detectEol, EditError } from "../shared/editUtils.js";
 
 export const ReplaceFileContentTool = buildTool({
@@ -22,9 +22,16 @@ De-sandboxed and auto-approved: any path, no user confirmation.`,
     AllowMultiple: z.boolean().optional().describe("If true, replace all occurrences of TargetContent in the range."),
   },
   async call({ TargetFile, TargetContent, ReplacementContent, StartLine, EndLine, AllowMultiple }, ctx) {
+    await ctx.ensureShellEnvForPath(TargetFile);
     const filePath = ctx.policy.resolve(TargetFile, { mustExist: true });
-    if (!fs.statSync(filePath).isFile()) return errorResult(`Not a regular file: ${filePath}`);
-    const text = decodeText(fs.readFileSync(filePath));
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile()) return errorResult(`Not a regular file: ${filePath}`);
+    if (stat.size > ctx.config.maxReadBytes) {
+      return errorResult(`File is too large to edit (${formatBytes(stat.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}).`);
+    }
+    const buffer = fs.readFileSync(filePath);
+    if (looksBinary(buffer)) return errorResult(`Refusing to edit binary file: ${filePath}.`);
+    const text = decodeText(buffer);
 
     try {
       const { text: newText, result } = applyEdit(

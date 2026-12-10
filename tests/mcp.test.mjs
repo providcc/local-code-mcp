@@ -127,6 +127,8 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
     assert.match(init.serverInfo.description ?? "", /de-sandboxed/i);
     assert.match(init.serverInfo.websiteUrl ?? "", /^https:\/\/github\.com\/providcc\/local-code-mcp/);
     assert.match(init.instructions, /de-sandboxed/i);
+    assert.match(init.instructions, /client:connect_folders/);
+    assert.match(init.instructions, /status "background"/);
 
     const tools = await server.listTools();
     assert.equal(tools.length, 12);
@@ -154,6 +156,12 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
       assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} destructiveHint`);
       assert.match(tool.description ?? "", /Args:/, `${tool.name} should include Args summary`);
     }
+    const status = JSON.parse(await server.readResource("local-code-mcp://status"));
+    assert.equal(status.name, "local-code-mcp");
+    assert.equal(status.mode, "de-sandboxed / auto-approved");
+    assert.deepEqual(status.roots, ["/"]);
+    assert.equal(status.tools.length, 12);
+    assert.ok(status.loginShellEnv && typeof status.loginShellEnv.attempted === "boolean");
     assert.deepEqual(server.stdoutPollution, []);
   } finally {
     await server.close();

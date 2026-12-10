@@ -13,8 +13,12 @@ export function formatTaskRead(result: TaskReadResult, options: { heading?: stri
   ].join("\n");
 
   const notes: string[] = [];
-  if (result.truncated && result.remainingChars > 0) {
-    notes.push("[output truncated - call command_status again for the rest]");
+  if (result.truncated) {
+    notes.push(
+      result.remainingChars > 0
+        ? "[output truncated - call command_status again for the rest]"
+        : "[output truncated - head + tail shown]"
+    );
   } else if (result.status === "running" && result.remainingChars > 0) {
     notes.push(`[${result.remainingChars} more chars available - call command_status again]`);
   }

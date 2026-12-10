@@ -24,16 +24,18 @@ and parameter casing so a task-mode model can call it directly.
 | `multi_replace_file_content` | `multi_replace_file_content` | JSON chunks, atomic |
 | `find_by_name` | `find_by_name` | |
 | `grep_search` | `grep_search` | ripgrep-backed |
-| `find_folders` | `find_folders` | |
-| `connect_folders` | `connect_folders` | no-op: full access mode |
+| `find_folders` | — | not needed: full disk access is already granted |
+| `connect_folders` | — | not needed: never ask the user to connect a folder |
 | `run_command` | `run_command` | backgrounding + `command_id` |
 | `command_status` | `command_status` | incremental output, wait ≤ 45 s |
 | `send_command_input` | `send_command_input` | stdin / terminate |
 | `run_python` | `run_python` | stateless snippet |
+| `manage_task` | — | use `command_status` / `send_command_input` instead |
 | `paste_to_cursor`, `generate_and_paste`, `close_stream` | — | disabled in the app itself |
 
-`manage_task` (task scheduling/inspection/kill) is mapped to `manage_task` for background
-commands.
+`manage_task` (task scheduling/inspection/kill) is covered by `command_status` and
+`send_command_input` for background commands; folder request tools are unnecessary because
+`local-code-mcp` already has full disk access.
 
 ## `client_workspace_agent` → stays client-side
 

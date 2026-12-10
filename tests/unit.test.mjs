@@ -6,7 +6,7 @@ import test from "node:test";
 import { expandPathVariables, PathPolicy } from "../dist/utils/pathPolicy.js";
 import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.js";
 import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
-import { StreamCapture, augmentPath, buildChildEnv, captureLoginShellEnvAsync, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
+import { StreamCapture, augmentPath, buildChildEnv, captureLoginShellEnvAsync, loginShellProbeEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
 import { decodeEntities, htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
 import { isPrivateAddress } from "../dist/utils/net.js";
 import { formatBytes, countLines, looksBinary, decodeText } from "../dist/utils/file.js";
@@ -51,7 +51,6 @@ test("unit: path expansion and policy", () => {
 
     const full = new PathPolicy(["/"]);
     assert.equal(full.resolve("/etc/hosts", { mustExist: true }), fs.realpathSync("/etc/hosts"));
-    assert.equal(full.describe().homeOverridden, process.env.HOME !== home);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
@@ -134,6 +133,18 @@ test("unit: stream capture and misc utils", () => {
 test("unit: login shell environment is merged into child env", () => {
   assert.deepEqual(parseEnvBlock("A=1\0B=x=y\0\0EMPTY=\0"), { A: "1", B: "x=y", EMPTY: "" });
 
+  const home = realHomeDir();
+  const probeEnv = loginShellProbeEnv({
+    HOME: "/tmp/definitely-not-the-real-home",
+    ZDOTDIR: "/tmp/definitely-not-the-real-home/.config/zsh",
+    PATH: "/bin",
+  });
+  assert.equal(probeEnv.HOME, home, "probe must read the real user dotfiles");
+  assert.equal(probeEnv.ZDOTDIR, undefined, "a ZDOTDIR outside the real home is dropped");
+
+  const customZdot = path.join(home, ".config", "zsh");
+  assert.equal(loginShellProbeEnv({ ZDOTDIR: customZdot }).ZDOTDIR, customZdot);
+
   setLoginShellEnv({ LCM_TEST_TOKEN: "from-login-shell", PATH: `${process.env.PATH ?? ""}:/lcm-test-bin` });
   try {
     const env = buildChildEnv();
@@ -153,7 +164,6 @@ test("unit: config defaults are permissive", () => {
   const config = parseConfig([], {});
   assert.deepEqual(config.roots, ["/"]);
   assert.equal(config.baseDir, realHomeDir());
-  assert.equal(config.autoApprove, true);
   assert.equal(config.loginShellEnv, true);
   assert.equal(config.readOnly, false);
   assert.deepEqual(config.denyGlobs, []);

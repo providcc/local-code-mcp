@@ -20,6 +20,7 @@ Args: DirectoryPath.`,
       .describe("The absolute path of the directory to list. May contain environment variables such as $HOME."),
   },
   async call({ DirectoryPath }, ctx) {
+    await ctx.ensureShellEnvForPath(DirectoryPath);
     const dir = ctx.policy.resolve(DirectoryPath, { mustExist: true });
     const stat = fs.statSync(dir);
     if (!stat.isDirectory()) {

@@ -4,6 +4,32 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.2] - 2026-12-10
+
+### Fixed
+
+- **Login shell environment under a sandbox HOME**: the probe now forces `HOME` to the real user
+  home and drops a `ZDOTDIR` outside it, so `~/.zshrc` / `~/.bashrc` exports are found even when
+  the MCP host launches the server with an overridden `HOME`. Verified end to end with a sandbox
+  `HOME`: `RC_USER`, `LCEDA_PRO_CLI`, `PATH` and `HOME` are correct in `run_command`.
+- Restored a compact but complete `initialize` instruction set: routing preference over `client:*`,
+  explicit "do not call client:find_folders/connect_folders" guidance, the background-command loop,
+  and the "tell the user if the MCP tools are absent" fallback rule.
+- Re-added the `local-code-mcp://status` MCP resource (version, roots, real home, login shell env
+  state, tools, task counts, limits) with an async shell-env wait.
+- Added a truncation note for completed commands whose output was returned as head + tail.
+- Updated README and `docs/gemini-client-tools.md` for the 12-tool surface (removed stale
+  `manage_task` / folder-finder references).
+
+### Changed
+
+- File tools now wait for the login shell environment only when a path contains a non-`HOME`
+  environment variable (avoids a needless startup wait on ordinary paths).
+- Edit tools reject binary files and files larger than `--max-read-bytes` before decoding.
+- `web_fetch` no longer caches responses larger than 1 MB.
+- Scripted regex validation moved into the JS fallback so both engines report invalid patterns.
+- TaskManager frees retained output after a completed command has been fully read.
+
 ## [1.2.1] - 2026-12-10
 
 ### Added

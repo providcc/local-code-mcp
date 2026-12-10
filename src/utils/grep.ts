@@ -120,9 +120,19 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
 }
 
 function runJsFallback(options: GrepOptions): GrepResult {
-  const regex = options.isRegex
-    ? new RegExp(options.query, options.caseInsensitive ? "i" : "")
-    : undefined;
+  let regex: RegExp | undefined;
+  if (options.isRegex) {
+    try {
+      regex = new RegExp(options.query, options.caseInsensitive ? "i" : "");
+    } catch (err) {
+      return {
+        output: err instanceof Error ? err.message : String(err),
+        engine: "js",
+        truncated: false,
+        note: "regex-error",
+      };
+    }
+  }
   const needle = options.caseInsensitive ? options.query.toLowerCase() : options.query;
   const outputLines: string[] = [];
   let matchCount = 0;

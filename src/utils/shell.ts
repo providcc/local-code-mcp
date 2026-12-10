@@ -29,6 +29,24 @@ function parseEnvBlock(block: string): Record<string, string> {
 }
 
 /**
+ * Environment for the login-shell probe. The probe must read the user's real
+ * dotfiles even when the MCP host launched this process with a sandbox HOME,
+ * so HOME is forced to the real user home and a ZDOTDIR outside it is dropped.
+ */
+export function loginShellProbeEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const home = realHomeDir();
+  const env: NodeJS.ProcessEnv = { ...base, HOME: home, DISABLE_AUTO_UPDATE: "true" };
+  const zdotdir = env.ZDOTDIR;
+  if (zdotdir) {
+    const relative = path.relative(home, path.resolve(zdotdir));
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      delete env.ZDOTDIR;
+    }
+  }
+  return env;
+}
+
+/**
  * Resolve the environment the user's terminal would have by running the login
  * shell interactively once asynchronously (~/.zshrc, ~/.bashrc, ~/.profile
  * exports: PATH, nvm/conda, API tokens, SSH_AUTH_SOCK, ...). Non-blocking so
@@ -58,7 +76,7 @@ export async function captureLoginShellEnvAsync(shell: string, timeoutMs = 5000)
       child = spawn(shell, ["-ilc", probe], {
         stdio: ["ignore", "pipe", "ignore"],
         detached: true,
-        env: { ...process.env, DISABLE_AUTO_UPDATE: "true" },
+        env: loginShellProbeEnv(),
       });
     } catch (err) {
       resolve({

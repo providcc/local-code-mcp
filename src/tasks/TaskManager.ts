@@ -228,12 +228,18 @@ export class TaskManager {
     const offset = begin - record.startChar;
     let slice = record.output.slice(offset, offset + maxChars);
     record.readCursor = begin + slice.length;
+    const truncated = begin + maxChars < record.totalChars;
     if (filter) slice = this.filterLines(slice, filter);
     if (skipped > 0) {
       const spillNote = record.spillPath ? ` (see ${record.spillPath})` : "";
       slice = `[... ${skipped} unread chars spilled before this window${spillNote} ...]\n${slice}`;
     }
-    return this.buildReadResult(record, slice, begin + maxChars < record.totalChars);
+    const result = this.buildReadResult(record, slice, truncated);
+    if (record.status !== "running" && record.readCursor >= record.totalChars) {
+      record.output = "";
+      record.startChar = record.totalChars;
+    }
+    return result;
   }
 
   /**
@@ -250,7 +256,10 @@ export class TaskManager {
       const spillNote = record.spillPath ? ` (see ${record.spillPath})` : "";
       slice = `[... ${record.startChar} earlier chars spilled before this window${spillNote} ...]\n${slice}`;
     }
-    return this.buildReadResult(record, slice, truncated);
+    const result = this.buildReadResult(record, slice, truncated);
+    record.output = "";
+    record.startChar = record.totalChars;
+    return result;
   }
 
   private filterLines(text: string, filter: string): string {
@@ -315,5 +324,11 @@ export class TaskManager {
   async shutdown(): Promise<void> {
     const running = Array.from(this.tasks.values()).filter((task) => task.status === "running");
     await Promise.allSettled(running.map((task) => killProcessGroup(task.pid, 500)));
+  }
+
+  counts(): { running: number; total: number } {
+    let running = 0;
+    for (const task of this.tasks.values()) if (task.status === "running") running += 1;
+    return { running, total: this.tasks.size };
   }
 }

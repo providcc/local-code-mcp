@@ -163,22 +163,4 @@ export class PathPolicy {
     }
     return realTarget;
   }
-
-  /** Diagnostic snapshot used by the status resource and instructions. */
-  describe(): {
-    roots: string[];
-    baseDir: string;
-    denyGlobs: string[];
-    home: string;
-    homeOverridden: boolean;
-  } {
-    const home = realHomeDir();
-    return {
-      roots: this.roots,
-      baseDir: this.baseDir,
-      denyGlobs: this.denyGlobs,
-      home,
-      homeOverridden: process.env.HOME !== undefined && process.env.HOME !== home,
-    };
-  }
 }

@@ -49,7 +49,6 @@ export interface Config {
   allowShell: boolean;
   allowNetwork: boolean;
   allowPrivateNetwork: boolean;
-  autoApprove: boolean;
   loginShellEnv: boolean;
   shellEnvTimeoutMs: number;
   shell: string;
@@ -365,7 +364,6 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
     allowShell,
     allowNetwork,
     allowPrivateNetwork,
-    autoApprove: true,
     loginShellEnv,
     shellEnvTimeoutMs,
     shell,

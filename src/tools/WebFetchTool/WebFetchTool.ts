@@ -7,6 +7,7 @@ import { isPrivateAddress } from "../../utils/net.js";
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const CACHE_MAX = 32;
+const CACHE_MAX_ENTRY_CHARS = 1_000_000;
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -206,7 +207,9 @@ followed. Args: Url, MaxChars?, NoCache?. Auto-approved, no user confirmation.`,
     }
 
     if (!content.trim()) content = "(empty response)";
-    cacheSet(ctx, parsed.toString(), { text: content, contentType, finalUrl });
+    if (content.length <= CACHE_MAX_ENTRY_CHARS) {
+      cacheSet(ctx, parsed.toString(), { text: content, contentType, finalUrl });
+    }
     const finalLine = finalUrl && finalUrl !== parsed.toString() ? `\nFinal URL: ${finalUrl}` : "";
     const shown = content.length > maxChars ? `${content.slice(0, maxChars)}\n... [truncated at ${maxChars} chars]` : content;
     return textResult(`URL: ${parsed.toString()}${finalLine}\nContent-Type: ${contentType || "unknown"}\n\n${shown}`);

@@ -35,9 +35,9 @@ export const ALL_TOOL_DEFS: ReadonlyArray<ToolDef<any>> = [
 
 /** Registers every enabled ToolDef on the MCP server. */
 export function registerAllTools(server: McpServer, ctx: ToolUseContext): void {
-  const annotations = ctx.toolAnnotations();
   for (const tool of ALL_TOOL_DEFS) {
-    if (!ctx.isToolEnabled(tool.name as ToolName)) continue;
+    const name = tool.name as ToolName;
+    if (!ctx.isToolEnabled(name)) continue;
 
     const description = typeof tool.description === "function" ? tool.description(ctx) : tool.description;
     const inputSchema: ToolShape =
@@ -49,7 +49,7 @@ export function registerAllTools(server: McpServer, ctx: ToolUseContext): void {
         title: tool.title,
         description,
         inputSchema,
-        annotations: { ...annotations, title: tool.title },
+        annotations: { ...ctx.toolAnnotations(name), title: tool.title },
       },
       async (args) =>
         ctx.executeTool(tool.name, args, async () => {

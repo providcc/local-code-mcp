@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +9,7 @@ import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.j
 import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
 import { StreamCapture, augmentPath, buildChildEnv, captureLoginShellEnvAsync, loginShellProbeEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
 import { decodeEntities, htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
-import { isPrivateAddress } from "../dist/utils/net.js";
+import { isPrivateAddress, lookupPublicAddress } from "../dist/utils/net.js";
 import { formatBytes, countLines, looksBinary, decodeText } from "../dist/utils/file.js";
 import { parseConfig, ALL_TOOLS } from "../dist/context/config.js";
 
@@ -166,6 +167,9 @@ test("unit: config defaults are permissive", () => {
   assert.equal(config.baseDir, realHomeDir());
   assert.equal(config.loginShellEnv, true);
   assert.equal(config.readOnly, false);
+  assert.equal(config.autoApprove, false);
+  assert.equal(parseConfig(["--auto-approve"], {}).autoApprove, true);
+  assert.equal(parseConfig(["--auto-approve=false"], { LOCAL_CODE_MCP_AUTO_APPROVE: "true" }).autoApprove, false);
   assert.deepEqual(config.denyGlobs, []);
   assert.equal(config.disabledTools.size, 0);
   assert.equal(ALL_TOOLS.length, 13);
@@ -309,6 +313,71 @@ rename to new.txt
   assert.throws(() => parsePatch("*** Begin Patch\n*** Update File: a\n+orphan\n*** End Patch"), PatchParseError);
 });
 
+test("unit: unified diffs validate ranges and preserve EOF semantics", async () => {
+  const { parsePatch, applyHunksToText } = await import("../dist/tools/ApplyPatchTool/patch.js");
+  const apply = (original, hunk) => {
+    const [{ hunks }] = parsePatch(`--- a/notes.txt\n+++ b/notes.txt\n${hunk}`);
+    return applyHunksToText(original, hunks, "notes.txt").text;
+  };
+  assert.equal(apply("a\nb\nc\n", "@@ -2,0 +3 @@\n+new\n"), "a\nb\nnew\nc\n");
+  assert.equal(apply("-- old title\n", "@@ -1 +1 @@\n--- old title\n+++ new title\n"), "++ new title\n");
+  assert.equal(apply("a\n", "@@ -1 +1 @@\n-a\n+A\n\\ No newline at end of file\n"), "A");
+  assert.equal(apply("a", "@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+A\n"), "A\n");
+  assert.throws(() => apply("a\nb\n", "@@ -1,2 +1,2 @@\n-a\n+A"), /Incomplete hunk/);
+  assert.throws(() => apply("b\na\n", "@@ -1 +1 @@\n-a\n+A\n"), /context not found/);
+  assert.throws(() => apply("a\n", "@@ -1 +2 @@\n-a\n+A\n"), /disagree on line positions/);
+});
+
+test("unit: a commit error rolls back updates, adds and removals", async (t) => {
+  const { planDirectories, commitChanges } = await import("../dist/tools/ApplyPatchTool/commit.js");
+  const dir = tmpDir();
+  try {
+    const updated = path.join(dir, "update.txt");
+    const added = path.join(dir, "new-folder", "new.txt");
+    const deleted = path.join(dir, "delete.txt");
+    const failed = path.join(dir, "fail.txt");
+    fs.writeFileSync(updated, "before");
+    fs.writeFileSync(deleted, "restore");
+    fs.writeFileSync(failed, "original");
+    const changes = [
+      { path: updated, before: fs.statSync(updated), after: Buffer.from("after") },
+      { path: added, after: Buffer.from("new") },
+      { path: deleted, before: fs.statSync(deleted) },
+      { path: failed, before: fs.statSync(failed), after: Buffer.from("unwritten") },
+    ];
+    const rename = fs.renameSync;
+    const patched = t.mock.method(fs, "renameSync", (source, target) => {
+      if (target === failed) throw new Error("injected write failure");
+      rename(source, target);
+    });
+    try {
+      assert.throws(() => commitChanges(changes, planDirectories(changes)), /injected write failure\nNo file changes were kept/);
+    } finally {
+      patched.mock.restore();
+    }
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["delete.txt", "fail.txt", "update.txt"]);
+    assert.equal(fs.readFileSync(updated, "utf8"), "before");
+    assert.equal(fs.readFileSync(deleted, "utf8"), "restore");
+    assert.equal(fs.readFileSync(failed, "utf8"), "original");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("unit: the public socket lookup uses only validated DNS answers", async (t) => {
+  assert.equal(isPrivateAddress("::ffff:7f00:1"), true);
+  assert.equal(isPrivateAddress("fd-documentation.example"), false);
+  assert.equal(isPrivateAddress("localhost."), true);
+  const lookup = t.mock.method(dns, "lookup", async () => [{ address: "93.184.216.34", family: 4 }]);
+  const resolve = (options) => new Promise((finish, reject) => {
+    lookupPublicAddress("docs.example", options, (err, addresses) => err ? reject(err) : finish(addresses));
+  });
+  assert.deepEqual(await resolve({ all: true }), [{ address: "93.184.216.34", family: 4 }]);
+  assert.equal(lookup.mock.callCount(), 1);
+  lookup.mock.mockImplementation(async () => [{ address: "127.0.0.1", family: 4 }]);
+  await assert.rejects(resolve({ family: 4 }), /private address/);
+});
+
 test("unit: runJsFallback matches basename globs in nested dirs and reports invalid regex", async () => {
   const { runJsFallback } = await import("../dist/utils/grep.js");
   const dir = tmpDir();
@@ -330,6 +399,15 @@ test("unit: runJsFallback matches basename globs in nested dirs and reports inva
     assert.equal(res.engine, "js");
     assert.match(res.output, /main\.ts:1:/);
     assert.doesNotMatch(res.output, /bundle\.min\.ts/);
+
+    const policy = new PathPolicy([dir], { denyGlobs: ["project-a/src/bundle.min.ts"] });
+    fs.symlinkSync(path.join(dir, "project-a", "src", "bundle.min.ts"), path.join(dir, "linked.ts"));
+    const allowed = runJsFallback({
+      root: dir, query: "needle", isRegex: false, caseInsensitive: false, maxResults: 10, contextLines: 0,
+      isPathAllowed: (file) => policy.isSearchPathAllowed(file),
+    });
+    assert.match(allowed.output, /main\.ts/);
+    assert.doesNotMatch(allowed.output, /bundle\.min\.ts|linked\.ts/);
 
     const bad = runJsFallback({
       root: dir,

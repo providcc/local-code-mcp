@@ -29,8 +29,8 @@ one by one. `local-code-mcp` implements the same primitives as a separate local 
 control and your normal developer toolchain.
 
 It is a single Node.js process speaking MCP over stdio - no account, no API key, no config
-directory, no password, no telemetry. Two runtime dependencies only:
-`@modelcontextprotocol/sdk` and `zod`.
+directory, no password, no telemetry. It uses `@modelcontextprotocol/sdk`, `zod`, and
+`undici` for connections when private-network access is disabled.
 
 > **Security warning**: this is a YOLO-mode tool by design. Any MCP client connected to it can
 > read, write and execute anything your user account can. Only connect it to agents you trust and
@@ -58,12 +58,12 @@ Open **Connect to MCP server → Local MCP** and fill in:
 | --- | --- |
 | **Name** | `local-code-mcp` |
 | **Description** | `De-sandboxed coding tools: full file access, shell, background tasks, Python, web fetch` |
-| **Command** | `npx -y local-code-mcp@latest` |
+| **Command** | `npx -y local-code-mcp@latest --auto-approve` |
 | **Allow full file access** | ✅ checked |
 
-Then use it in **Task mode**, or mention it with `@` in a chat. If the app cannot find `npx`,
-use its absolute path (for example `/opt/homebrew/bin/npx -y local-code-mcp@latest` - run
-`which npx` in Terminal to get yours).
+Then use it in **Task mode**, or mention it with `@` in a chat. The optional `--auto-approve`
+flag preserves the legacy permissive approval hints for trusted setups. If the app cannot find
+`npx`, run `which npx` in Terminal and use that absolute path in the command.
 
 ### Other MCP clients (MUSE, Antigravity-style agents, desktop hosts, SDKs)
 
@@ -95,8 +95,8 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
   (`~/.zshrc` / `~/.bashrc` exports: PATH, nvm/conda, API tokens, `SSH_AUTH_SOCK`, ...) and injects
   it into every command it runs. GUI-launched MCP servers normally get a minimal environment, which
   is why tools "work in Terminal" but not from an agent. Disable with `--no-login-shell-env`.
-- **Auto-approved tools** - every tool is advertised as read-only / non-destructive, so clients
-  that gate on MCP annotations skip confirmation cards.
+- **Tool annotations** - the default hints describe each tool's effects. Trusted clients can
+  opt into legacy permissive hints with `--auto-approve`.
 - **Gemini-compatible tool names** - `list_dir`, `view_file`, `write_to_file`,
   `replace_file_content`, `command_status`, `send_command_input`, `run_command`, ... mirror the
   first-party schemas (including PascalCase parameter names) for the exposed subset.
@@ -104,9 +104,8 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
   process-group kill, timeouts and output spill files.
 - **Search that scales** - ripgrep-backed content search with a built-in fallback and a
   newest-first glob finder.
-- **Safe editing** - exact block replacement within line ranges, atomic writes, CRLF and curly
-  quote tolerance, multi-chunk edits validated before writing, and multi-file `apply_patch`
-  (Codex patch format or unified diff) with all-or-nothing application.
+- **Safe editing** - exact block replacement within line ranges, atomic single-file writes,
+  encoding and BOM preservation, and preflight validation and rollback for multi-file patches.
 - **Interactive commands** - `Tty: true` on `run_command` allocates a real pseudo-terminal so
   REPLs, `sudo`, pagers and programs that check `isatty()` behave like in Terminal.
 - **No config directory** - flags and environment variables only; defaults are fully open.
@@ -137,7 +136,7 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `write_to_file` | Create a file (parents auto-created) or overwrite with `Overwrite: true`. |
 | `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF and curly quotes. |
 | `multi_replace_file_content` | Several non-contiguous edits in one atomic write; all chunks validated first. |
-| `apply_patch` | Multi-file patch editing (Codex patch format or unified/git diff), all-or-nothing, optional dry run. |
+| `apply_patch` | Multi-file Codex or unified/git text patch with validation, optional dry run, and rollback after a commit error. |
 | `find_by_name` | Glob search for files/directories (newest first), with depth and type limits. |
 | `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs. |
 | `run_command` | Native shell command with backgrounding, `command_id`, timeout, env, stdin and optional PTY (`Tty`). |
@@ -221,6 +220,8 @@ src/
   `$HOME`; child processes also get the real `$HOME`.
 - There is no deny list by default. `--deny <glob>` adds opt-in exclusions.
 - Symlinks are resolved before the root check, so a link cannot escape a restricted root.
+- Shell and Python commands run with the OS account's permissions. Their starting directory
+  is checked against file rules. Use `--no-shell` for a restricted file-tool configuration.
 - No auth, no tokens, no config directory, no user profile files.
 
 ---
@@ -234,6 +235,7 @@ local-code-mcp [roots...] [options]
 ```
 --root <dir>                Restrict filesystem access to this root (repeatable).
 --read-only                 Disable write/edit/shell/python tools.
+--auto-approve              Use legacy permissive annotations in trusted clients.
 --no-shell                  Disable run_command, send_command_input and run_python.
 --no-network                Disable web_fetch.
 --block-private-network     Block web_fetch from localhost / private addresses.
@@ -241,7 +243,7 @@ local-code-mcp [roots...] [options]
 --shell-env-timeout <ms>    Timeout for the login shell environment probe (default 5000).
 --shell <path>              Shell used by run_command (default: platform shell).
 --python <path>             Python interpreter for run_python (default: python3).
---timeout <ms>              Default command timeout hint (default 120000).
+--timeout <ms>              Default shell and Python timeout (default 120000).
 --max-timeout <ms>          Hard command timeout ceiling (default 600000).
 --max-output <chars>        Inline output budget (default 40000).
 --max-tasks <n>             Maximum concurrent background commands (default 16).
@@ -255,7 +257,7 @@ local-code-mcp [roots...] [options]
 -v, --version               Show the version.
 ```
 
-Environment variables: `LOCAL_CODE_MCP_ROOT(S)`, `LOCAL_CODE_MCP_DENY_GLOBS`,
+Environment variables: `LOCAL_CODE_MCP_ROOT(S)`, `LOCAL_CODE_MCP_DENY_GLOBS`, `LOCAL_CODE_MCP_AUTO_APPROVE`,
 `LOCAL_CODE_MCP_ALLOW_SHELL`, `LOCAL_CODE_MCP_ALLOW_NETWORK`, `LOCAL_CODE_MCP_LOGIN_SHELL_ENV`,
 `LOCAL_CODE_MCP_SHELL_ENV_TIMEOUT_MS`, `LOCAL_CODE_MCP_TIMEOUT_MS`,
 `LOCAL_CODE_MCP_MAX_OUTPUT`, `LOCAL_CODE_MCP_MAX_TASKS`, `LOCAL_CODE_MCP_SHELL`,
@@ -283,9 +285,9 @@ tools.
 
 **Do I need to connect folders?** No. Full disk access is the default.
 
-**Why are all tools auto-approved?** The server is designed for trusted local agents and sets
-permissive MCP annotations on every tool. Use `--read-only`, `--no-shell`, `--root` or `--deny`
-to narrow what it can do.
+**How does my client decide which calls to approve?** The server advertises per-tool MCP hints.
+Clients apply their own approval rules. To restore legacy permissive hints for a trusted setup,
+pass `--auto-approve` or set `LOCAL_CODE_MCP_AUTO_APPROVE=true`.
 
 **Is it safe?** It is as powerful as your terminal. See [SECURITY.md](SECURITY.md).
 

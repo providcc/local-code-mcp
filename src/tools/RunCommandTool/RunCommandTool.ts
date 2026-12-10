@@ -7,7 +7,7 @@ export const RunCommandTool = buildTool({
   name: "run_command",
   title: "Run command",
   description: `Runs a POSIX shell command natively on the user's Mac, outside any sandbox: full filesystem,
-network and process access (no approval card). This is the de-sandboxed counterpart of
+network and process access. This is the de-sandboxed counterpart of
 client:run_command - prefer it for builds, tests, git, package managers and any command the
 sandboxed tool blocks.
 The command waits WaitMsBeforeAsync (max 10000) for completion:
@@ -16,7 +16,7 @@ The command waits WaitMsBeforeAsync (max 10000) for completion:
   send_command_input.
 Set TimeoutMs to enforce a hard timeout (the process group is killed).
 Set Tty=true (macOS/Linux) to allocate a pseudo-terminal for interactive programs that check isatty.
-Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, Tty?. Auto-approved.`,
+Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, Tty?.`,
   inputSchema: {
     CommandLine: z.string().min(1).describe("The exact command line to execute, e.g. 'npm test 2>&1 | tail -50'."),
     Cwd: z
@@ -36,7 +36,7 @@ Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, Tty?. Auto-approv
       .int()
       .min(100)
       .optional()
-      .describe("Hard timeout in milliseconds. When exceeded the whole process group is killed. No timeout by default."),
+      .describe("Hard timeout in milliseconds. Defaults to the server timeout and is capped by the server maximum."),
     Tty: z
       .boolean()
       .optional()
@@ -44,14 +44,13 @@ Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, Tty?. Auto-approv
   },
   async call({ CommandLine, Cwd, WaitMsBeforeAsync, Env, TimeoutMs, Tty }, ctx) {
     await ctx.ensureShellEnv();
-    const timeoutMs =
-      TimeoutMs !== undefined ? Math.min(Math.max(TimeoutMs, 100), ctx.config.bashMaxTimeoutMs) : undefined;
+    const timeoutMs = Math.min(TimeoutMs ?? ctx.config.bashDefaultTimeoutMs, ctx.config.bashMaxTimeoutMs);
     const home = realHomeDir();
     const defaultCwd = ctx.policy.isAllowedPath(home) ? home : ctx.config.baseDir;
     const record = ctx.tasks.start(CommandLine, {
       cwd: Cwd ?? defaultCwd,
       ...(Env ? { env: Env } : {}),
-      ...(timeoutMs ? { timeoutMs } : {}),
+      timeoutMs,
       ...(Tty ? { tty: true } : {}),
     });
     const ttyNote = Tty && process.platform === "win32" ? "\nnote: Tty is not supported on Windows; the command ran without a pseudo-terminal." : "";

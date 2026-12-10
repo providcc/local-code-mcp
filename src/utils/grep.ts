@@ -15,8 +15,7 @@ export interface GrepOptions {
   caseInsensitive: boolean;
   include?: string;
   exclude?: string;
-  denyGlobs?: string[];
-  isDeniedPath?: (targetPath: string) => boolean;
+  isPathAllowed?: (targetPath: string) => boolean;
   maxResults: number;
   contextLines: number;
 }
@@ -50,8 +49,27 @@ export function findRipgrep(): string | null {
   return rgPathCache;
 }
 
-async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepResult> {
+function selectionArgs(options: GrepOptions): string[] {
+  const args = ["--no-config", "--no-follow"];
+  if (options.include) args.push("--glob", options.include);
+  if (options.exclude) args.push("--glob", `!${options.exclude}`);
+  return args;
+}
+
+function outputLineCap(options: GrepOptions): number {
+  return options.contextLines > 0
+    ? options.maxResults * (2 + options.contextLines * 2)
+    : options.maxResults;
+}
+
+async function runRipgrep(
+  binary: string,
+  options: GrepOptions,
+  paths = [options.root],
+  lineCap = outputLineCap(options)
+): Promise<GrepResult> {
   const args = [
+    ...selectionArgs(options),
     "--line-number",
     "--no-heading",
     "--color",
@@ -65,17 +83,7 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
   if (!options.isRegex) args.push("--fixed-strings");
   if (options.caseInsensitive) args.push("--ignore-case");
   if (options.contextLines > 0) args.push("-C", String(options.contextLines));
-  if (options.include) args.push("--glob", options.include);
-  if (options.exclude) args.push("--glob", `!${options.exclude}`);
-  if (options.denyGlobs) {
-    for (const glob of options.denyGlobs) args.push("--glob", `!${glob}`);
-  }
-  args.push("-e", options.query, "--", options.root);
-
-  const lineCap =
-    options.contextLines > 0
-      ? options.maxResults * (2 + options.contextLines * 2)
-      : options.maxResults;
+  args.push("-e", options.query, "--", ...paths);
 
   return await new Promise<GrepResult>((resolve, reject) => {
     const child = spawn(binary, args, { env: buildChildEnv() });
@@ -119,6 +127,69 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
   });
 }
 
+/** Enumerate with ripgrep's ignore rules, then search only files allowed by the path policy. */
+async function searchAllowedFiles(binary: string, options: GrepOptions): Promise<GrepResult> {
+  const listing = spawn(binary, [...selectionArgs(options), "--files", "--null", "--", options.root], {
+    env: buildChildEnv(),
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let startupError: Error | undefined;
+  listing.on("error", (err) => { startupError = err; });
+  const closed = new Promise<number | null>((resolve) => listing.once("close", resolve));
+  const outputs: string[] = [];
+  let lineBudget = outputLineCap(options);
+  let charBudget = 8 * 1024 * 1024;
+  let truncated = false;
+  let batch: string[] = [];
+  let batchSize = 0;
+  const flush = async (): Promise<GrepResult | undefined> => {
+    if (batch.length === 0) return;
+    const result = await runRipgrep(binary, options, batch, lineBudget);
+    batch = [];
+    batchSize = 0;
+    if (result.note) return result;
+    if (result.output) {
+      outputs.push(result.output.slice(0, charBudget));
+      lineBudget -= result.output.split("\n").length;
+      charBudget -= result.output.length;
+    }
+    truncated ||= result.truncated || lineBudget <= 0 || charBudget <= 0;
+  };
+
+  try {
+    let pending = "";
+    for await (const chunk of listing.stdout.setEncoding("utf8")) {
+      const names = (pending + chunk).split("\0");
+      pending = names.pop()!;
+      for (const file of names) {
+        if (!options.isPathAllowed?.(file)) continue;
+        const cost = Math.max(Buffer.byteLength(file), file.length * 2) + 8;
+        if (batch.length > 0 && batchSize + cost > 12_000) {
+          const error = await flush();
+          if (error) return error;
+          if (truncated) break;
+        }
+        batch.push(file);
+        batchSize += cost;
+      }
+      if (truncated) break;
+    }
+    if (!truncated) {
+      const status = await closed;
+      if (startupError) throw startupError;
+      if (status !== 0 && status !== 1) {
+        return { output: "Could not enumerate files for restricted search.", engine: "rg", truncated: false, note: "rg-error" };
+      }
+      const error = await flush();
+      if (error) return error;
+    }
+    return { output: outputs.join("\n"), engine: "rg", truncated };
+  } finally {
+    if (listing.exitCode === null && listing.signalCode === null) listing.kill();
+    await closed;
+  }
+}
+
 export function runJsFallback(options: GrepOptions): GrepResult {
   let regex: RegExp | undefined;
   if (options.isRegex) {
@@ -139,9 +210,9 @@ export function runJsFallback(options: GrepOptions): GrepResult {
   let truncated = false;
 
   const scanFile = (filePath: string, displayPath: string): boolean => {
-    if (options.isDeniedPath?.(filePath)) return true;
+    if (options.isPathAllowed && !options.isPathAllowed(filePath)) return true;
     try {
-      const stat = fs.statSync(filePath);
+      const stat = fs.lstatSync(filePath);
       if (!stat.isFile() || stat.size > 5 * 1024 * 1024) return true;
       const buffer = fs.readFileSync(filePath);
       if (looksBinary(buffer)) return true;
@@ -181,17 +252,16 @@ export function runJsFallback(options: GrepOptions): GrepResult {
   if (rootStat.isFile()) {
     scanFile(options.root, options.root);
   } else {
-    walkDirectory(options.root, {
+    const walk = walkDirectory(options.root, {
       maxDepth: 30,
       maxEntries: 100_000,
       skipDirNames: VCS_SKIP_DIRS,
       deadline: Date.now() + 20_000,
       shouldEnterDirectory(entry) {
-        return !options.isDeniedPath?.(entry.path);
+        return options.isPathAllowed?.(entry.path) ?? true;
       },
       onEntry(entry) {
-        if (entry.isDirectory) return;
-        if (options.isDeniedPath?.(entry.path)) return;
+        if (entry.isDirectory || entry.isSymbolicLink) return;
         const rel = entry.relative.split(path.sep).join("/");
         const matchPattern = (pattern: string): boolean =>
           matchGlob(pattern.includes("/") ? rel : entry.name, pattern);
@@ -200,6 +270,7 @@ export function runJsFallback(options: GrepOptions): GrepResult {
         return scanFile(entry.path, entry.relative);
       },
     });
+    truncated ||= walk.stopped;
   }
 
   return {
@@ -212,6 +283,11 @@ export function runJsFallback(options: GrepOptions): GrepResult {
 
 export async function grepSearch(options: GrepOptions): Promise<GrepResult> {
   const rg = findRipgrep();
-  if (rg) return await runRipgrep(rg, options);
+  if (rg) {
+    if (options.isPathAllowed && fs.statSync(options.root).isDirectory()) {
+      return await searchAllowedFiles(rg, options);
+    }
+    return await runRipgrep(rg, options);
+  }
   return runJsFallback(options);
 }

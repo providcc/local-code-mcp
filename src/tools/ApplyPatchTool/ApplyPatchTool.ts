@@ -1,156 +1,97 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
-import { atomicWriteFile, countLines, decodeText, formatBytes, looksBinary } from "../../utils/file.js";
+import { countLines, decodeEditableText, formatBytes, looksBinary } from "../../utils/file.js";
+import { commitChanges, planDirectories, type FileChange } from "./commit.js";
 import { applyHunksToText, parsePatch, PatchParseError } from "./patch.js";
 
 export const ApplyPatchTool = buildTool({
   name: "apply_patch",
   title: "Apply patch",
-  description: `Applies a multi-file patch atomically. Accepts either a Codex-style patch
-(*** Begin Patch ... *** Update File: / *** Add File: / *** Delete File: / *** Move to: /
-@@ hunks ... *** End Patch) or a unified/git diff (---/+++/@@, multiple files allowed).
-Every hunk is applied in memory first; if any file or hunk fails, NOTHING is written.
-Context matching is exact first, then tolerant of trailing/leading whitespace.
-De-sandboxed and auto-approved: any path, no user confirmation.
-Args: Patch, DryRun?.`,
+  description: `Applies a multi-file Codex patch or a unified/git text diff.
+Validates every file before writing and rolls back earlier file changes on a commit error.
+Unified diffs require exact line positions and context. Codex hunks try exact context first,
+then tolerate leading and trailing whitespace. Args: Patch, DryRun?.`,
   inputSchema: {
-    Patch: z
-      .string()
-      .min(1)
-      .describe("The patch text: a Codex '*** Begin Patch' envelope or a unified/git diff."),
+    Patch: z.string().min(1).describe("The patch text: a Codex '*** Begin Patch' envelope or a unified/git diff."),
     DryRun: z.boolean().optional().describe("Validate and report the changes without writing anything."),
   },
   async call({ Patch, DryRun }, ctx) {
-    let changes;
     try {
-      changes = parsePatch(Patch);
-    } catch (err) {
-      if (err instanceof PatchParseError) return errorResult(`Patch parse error: ${err.message}`);
-      throw err;
-    }
+      const changes = parsePatch(Patch);
+      await Promise.all(changes.flatMap(({ path, moveTo }) =>
+        [ctx.ensureShellEnvForPath(path), ctx.ensureShellEnvForPath(moveTo)]
+      ));
 
-    interface Prepared {
-      change: (typeof changes)[number];
-      sourcePath: string;
-      targetPath?: string;
-      original?: string;
-      newText?: string;
-      added: number;
-      removed: number;
-      fuzzyHunks: number;
-    }
+      const files: FileChange[] = [];
+      const summary: string[] = [];
+      const touched = new Set<string>();
+      const reserve = (file: string): void => {
+        if (touched.has(file)) throw new PatchParseError(`Duplicate file path in patch: ${file}.`);
+        touched.add(file);
+      };
 
-    const prepared: Prepared[] = [];
-    const touchedSources = new Set<string>();
-    const touchedTargets = new Set<string>();
-    // Validate and apply everything in memory before touching the disk.
-    for (const change of changes) {
-      await ctx.ensureShellEnvForPath(change.path);
-      if (change.moveTo) await ctx.ensureShellEnvForPath(change.moveTo);
+      for (const change of changes) {
+        if (change.kind === "add") {
+          const target = ctx.policy.resolve(change.path, { forWrite: true });
+          reserve(target);
+          let newText: string;
+          const addLines = change.addLines ?? [];
+          if (change.unified) {
+            newText = applyHunksToText("", change.hunks, target).text;
+          } else {
+            newText = addLines.length ? `${addLines.join("\n")}\n` : "";
+          }
+          files.push({ path: target, after: Buffer.from(newText), mode: change.addMode });
+          summary.push(`A ${target} (+${addLines.length} -0)`);
+          continue;
+        }
 
-      if (change.kind === "add") {
-        const targetPath = ctx.policy.resolve(change.path, { forWrite: true });
-        if (touchedTargets.has(targetPath) || touchedSources.has(targetPath)) {
-          return errorResult(
-            `Duplicate file path in patch: ${targetPath}. Combine changes for the same file into one section.\nNo changes were written.`
+        const source = ctx.policy.resolve(change.path, { mustExist: true });
+        reserve(source);
+        const before = fs.lstatSync(source);
+        if (!before.isFile()) throw new PatchParseError(`Not a regular file: ${source}`);
+        if (before.size > ctx.config.maxReadBytes) {
+          throw new PatchParseError(
+            `File is too large to patch (${formatBytes(before.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}).`
           );
         }
-        if (fs.existsSync(targetPath)) {
-          return errorResult(`Cannot add ${targetPath}: it already exists. Use an update hunk instead.`);
-        }
-        touchedTargets.add(targetPath);
-        const addLines = change.addLines ?? [];
-        const newText = `${addLines.join("\n")}${addLines.length > 0 && addLines.at(-1) !== "" ? "\n" : ""}`;
-        prepared.push({ change, sourcePath: targetPath, newText, added: addLines.length, removed: 0, fuzzyHunks: 0 });
-        continue;
-      }
-
-      const sourcePath = ctx.policy.resolve(change.path, { mustExist: true });
-      if (touchedSources.has(sourcePath) || touchedTargets.has(sourcePath)) {
-        return errorResult(
-          `Duplicate file path in patch: ${sourcePath}. Combine hunks for the same file into one section.\nNo changes were written.`
-        );
-      }
-      const stat = fs.statSync(sourcePath);
-      if (!stat.isFile()) return errorResult(`Not a regular file: ${sourcePath}`);
-      if (stat.size > ctx.config.maxReadBytes) {
-        return errorResult(
-          `File is too large to patch (${formatBytes(stat.size)} > limit ${formatBytes(ctx.config.maxReadBytes)}).`
-        );
-      }
-      const buffer = fs.readFileSync(sourcePath);
-      if (looksBinary(buffer)) return errorResult(`Refusing to patch binary file: ${sourcePath}`);
-      const original = decodeText(buffer);
-
-      let targetPath: string | undefined;
-      if (change.moveTo) {
-        targetPath = ctx.policy.resolve(change.moveTo, { forWrite: true });
-        if (targetPath !== sourcePath) {
-          if (touchedTargets.has(targetPath) || touchedSources.has(targetPath)) {
-            return errorResult(
-              `Duplicate destination path in patch: ${targetPath}.\nNo changes were written.`
-            );
+        const bytes = fs.readFileSync(source);
+        if (looksBinary(bytes)) throw new PatchParseError(`Refusing to patch binary file: ${source}`);
+        const { text, encode } = decodeEditableText(bytes);
+        const result = applyHunksToText(text, change.hunks, source);
+        if (change.kind === "delete") {
+          if (change.unified && (result.text !== "" || (change.hunks.length === 0 && bytes.length !== 0))) {
+            throw new PatchParseError(`Deletion hunk does not cover the entire file: ${source}.`);
           }
-          if (fs.existsSync(targetPath)) {
-            return errorResult(`Cannot move ${sourcePath} to ${targetPath}: the destination already exists.`);
-          }
+          files.push({ path: source, before });
+          summary.push(`D ${source} (+0 -${countLines(text)})`);
+          continue;
         }
-      }
 
-      touchedSources.add(sourcePath);
-      if (change.kind === "delete") {
-        prepared.push({ change, sourcePath, original, added: 0, removed: countLines(original), fuzzyHunks: 0 });
-        continue;
-      }
-      touchedTargets.add(targetPath ?? sourcePath);
-
-      try {
-        const result = applyHunksToText(original, change.hunks, sourcePath);
-        prepared.push({
-          change,
-          sourcePath,
-          ...(targetPath ? { targetPath } : {}),
-          original,
-          newText: result.text,
-          added: result.added,
-          removed: result.removed,
-          fuzzyHunks: result.fuzzyHunks,
-        });
-      } catch (err) {
-        if (err instanceof PatchParseError) return errorResult(`${err.message}\nNo changes were written.`);
-        throw err;
-      }
-    }
-
-    const summary: string[] = [];
-    if (!DryRun) {
-      for (const item of prepared) {
-        if (item.change.kind === "add") {
-          atomicWriteFile(item.sourcePath, item.newText ?? "");
-        } else if (item.change.kind === "delete") {
-          fs.unlinkSync(item.sourcePath);
-        } else if (item.targetPath && item.targetPath !== item.sourcePath) {
-          atomicWriteFile(item.targetPath, item.newText ?? item.original ?? "");
-          fs.unlinkSync(item.sourcePath);
+        const target = change.moveTo ? ctx.policy.resolve(change.moveTo, { forWrite: true }) : source;
+        const after = result.text === text ? bytes : encode(result.text);
+        if (target !== source) {
+          reserve(target);
+          files.push({ path: target, after, mode: before.mode & 0o777 }, { path: source, before });
         } else {
-          atomicWriteFile(item.sourcePath, item.newText ?? "");
+          files.push({ path: source, before, after });
         }
+
+        const move = target !== source ? ` -> ${target}` : "";
+        const fuzzy = result.fuzzyHunks > 0 ? `, ${result.fuzzyHunks} fuzzy hunk(s)` : "";
+        summary.push(`M ${source}${move} (+${result.added} -${result.removed}${fuzzy})`);
       }
-    }
 
-    for (const item of prepared) {
-      const marker = item.change.kind === "add" ? "A" : item.change.kind === "delete" ? "D" : "M";
-      const move = item.targetPath && item.targetPath !== item.sourcePath ? ` -> ${item.targetPath}` : "";
-      const fuzzy = item.fuzzyHunks > 0 ? `, ${item.fuzzyHunks} fuzzy hunk(s)` : "";
-      summary.push(
-        `${marker} ${item.sourcePath}${move} (+${item.added} -${item.removed}${fuzzy})`
-      );
+      const directories = planDirectories(files);
+      if (!DryRun) commitChanges(files, directories);
+      const header = DryRun
+        ? `Dry run: patch is valid for ${changes.length} file(s); nothing was written.`
+        : `Applied patch to ${changes.length} file(s).`;
+      return textResult([header, ...summary].join("\n"));
+    } catch (err) {
+      if (err instanceof PatchParseError) return errorResult(`Patch validation failed: ${err.message}\nNo changes were written.`);
+      throw err;
     }
-
-    const header = DryRun
-      ? `Dry run: patch is valid for ${prepared.length} file(s); nothing was written.`
-      : `Applied patch to ${prepared.length} file(s).`;
-    return textResult(`${header}\n${summary.join("\n")}`);
   },
 });

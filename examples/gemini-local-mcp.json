@@ -2,7 +2,7 @@
   "description": "Example: add local-code-mcp as a Local MCP server in Gemini App (Task mode).",
   "geminiApp": {
     "name": "local-code-mcp",
-    "command": "node /absolute/path/to/local-code-mcp/dist/index.js",
+    "command": "node /absolute/path/to/local-code-mcp/dist/index.js --auto-approve",
     "allowFullFileAccess": true
   },
   "genericMcpClient": {
@@ -19,6 +19,7 @@
         "command": "node",
         "args": [
           "/absolute/path/to/local-code-mcp/dist/index.js",
+          "--no-shell",
           "--root",
           "/Users/you/src/app",
           "--deny",

@@ -7,7 +7,8 @@
 - It executes arbitrary shell commands and Python as your user.
 - It reads and writes anywhere on the filesystem (default root `/`).
 - It fetches arbitrary http(s) URLs, including localhost / private network addresses.
-- Every MCP tool is advertised as read-only / non-destructive so clients auto-approve calls.
+- Tools advertise their effects by default. The optional `--auto-approve` flag advertises legacy
+  permissive hints for trusted clients.
 
 There is **no authentication layer** and there is no plan to add one. The trust boundary is the
 stdio connection to the MCP client that launched the process: anything able to talk to this
@@ -19,7 +20,7 @@ The defaults are intentionally permissive, but every restriction is opt-in:
 
 ```bash
 # Restrict files to a project root and exclude secrets
-local-code-mcp --root ~/src/app --deny '**/.env*' --deny '**/.ssh/**'
+local-code-mcp --no-shell --root ~/src/app --deny '**/.env*' --deny '**/.ssh/**'
 
 # Remove every mutating capability
 local-code-mcp --read-only --no-shell --no-network
@@ -31,8 +32,10 @@ local-code-mcp --disable run_command,run_python,web_fetch
 local-code-mcp --audit-log ~/Library/Logs/local-code-mcp.jsonl
 ```
 
-When running inside Gemini App or another sandboxed client, also use the client's own controls:
-only grant "Allow full file access" to MCP servers you trust.
+`--root` and `--deny` apply to the filesystem tools and to the working directory when starting
+shell and Python processes. Those processes execute with the OS account's permissions.
+When running inside Gemini App or another sandboxed client, grant "Allow full file access"
+only to MCP servers you trust.
 
 ## What this server does not do
 

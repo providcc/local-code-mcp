@@ -1,25 +1,55 @@
-const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+import dns from "node:dns/promises";
+import { BlockList, isIP, type LookupFunction } from "node:net";
 
-/** True for loopback / RFC1918 / link-local / unspecified addresses. */
-export function isPrivateAddress(address: string): boolean {
-  const lower = address.toLowerCase().replace(/^\[|\]$/g, "");
-  if (lower === "localhost" || lower.endsWith(".localhost")) return true;
-  if (lower === "::1" || lower === "::") return true;
-  if (lower.startsWith("fc") || lower.startsWith("fd") || /^fe[89ab][0-9a-f]/.test(lower)) return true;
-  if (lower.startsWith("::ffff:")) return isPrivateAddress(lower.slice("::ffff:".length));
-
-  const match = lower.match(IPV4_RE);
-  if (match) {
-    const [a, b] = [Number(match[1]), Number(match[2])];
-    return (
-      a === 0 ||
-      a === 10 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    );
-  }
-  return false;
+const privateRanges = new BlockList();
+for (const [address, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const) {
+  privateRanges.addSubnet(address, prefix, "ipv4");
 }
+for (const [address, prefix] of [
+  ["::", 96],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["fec0::", 10],
+  ["ff00::", 8],
+] as const) {
+  privateRanges.addSubnet(address, prefix, "ipv6");
+}
+
+/** Matches local hostnames and nonpublic IP ranges, including mapped IPv4 addresses. */
+export function isPrivateAddress(address: string): boolean {
+  const host = address.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  const family = isIP(host);
+  return family !== 0 && privateRanges.check(host, family === 4 ? "ipv4" : "ipv6");
+}
+
+/** The socket uses the same addresses that this lookup resolves and checks. */
+export const lookupPublicAddress: LookupFunction = (hostname, options, callback) => {
+  void dns.lookup(hostname, { all: true }).then((addresses) => {
+    if (addresses.some(({ address }) => isPrivateAddress(address))) {
+      callback(new Error(`Blocked: ${hostname} resolves to a private address.`), "");
+      return;
+    }
+    const family = options.family === "IPv4" ? 4 : options.family === "IPv6" ? 6 : options.family;
+    const matches = family ? addresses.filter((entry) => entry.family === family) : addresses;
+    const first = matches[0];
+    if (!first) {
+      callback(new Error(`No usable address for ${hostname}.`), "");
+    } else if (options.all) {
+      callback(null, matches);
+    } else {
+      callback(null, first.address, first.family);
+    }
+  }, (err: NodeJS.ErrnoException) => callback(err, ""));
+};

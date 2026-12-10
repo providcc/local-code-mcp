@@ -13,10 +13,10 @@ export const FindByNameTool = buildTool({
   name: "find_by_name",
   title: "Find by name",
   description: `Searches files and subdirectories under a directory by glob pattern (e.g. "*.pdf", "report*",
-"**\/test_*.py"). De-sandboxed: search any path, no connected folder needed. MaxDepth defaults to 10.
+"**\/test_*.py"). MaxDepth defaults to 10.
 Results are capped (default ${DEFAULT_LIMITS.globLimit}) and include type, size, modification date and
 relative path, newest first. VCS metadata directories (.git etc.) are skipped.
-Args: SearchDirectory, Pattern, MaxDepth?, Type?, MaxResults?. Auto-approved.`,
+Args: SearchDirectory, Pattern, MaxDepth?, Type?, MaxResults?.`,
   inputSchema: {
     SearchDirectory: z
       .string()

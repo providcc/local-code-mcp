@@ -1,9 +1,10 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
-import dns from "node:dns/promises";
+import { Agent, fetch as restrictedFetch } from "undici";
 import { SERVER_NAME, VERSION } from "../../constants/version.js";
 import { htmlToMarkdown } from "../../utils/text.js";
-import { isPrivateAddress } from "../../utils/net.js";
+import { isPrivateAddress, lookupPublicAddress } from "../../utils/net.js";
+import type { ToolUseContext } from "../../context/runtime.js";
 
 const CACHE_TTL_MS = 15 * 60 * 1000;
 const CACHE_MAX = 32;
@@ -19,9 +20,9 @@ interface CacheEntry {
   ts: number;
 }
 
-import type { ToolUseContext } from "../../context/runtime.js";
-
 const contextCaches = new WeakMap<ToolUseContext, Map<string, CacheEntry>>();
+const publicNetworkAgent = new Agent({ connect: { lookup: lookupPublicAddress } });
+type FetchResponse = Response | Awaited<ReturnType<typeof restrictedFetch>>;
 
 function getCache(ctx: ToolUseContext): Map<string, CacheEntry> {
   let map = contextCaches.get(ctx);
@@ -55,26 +56,10 @@ function cacheSet(ctx: ToolUseContext, url: string, entry: Omit<CacheEntry, "ts"
   }
 }
 
-async function assertPublicHost(hostname: string): Promise<void> {
-  const host = hostname.replace(/^\[|\]$/g, "");
-  if (isPrivateAddress(host)) throw new Error(`Blocked private/loopback address: ${hostname}`);
-  let addresses: Array<{ address: string }>;
-  try {
-    addresses = await dns.lookup(host, { all: true });
-  } catch {
-    return; // Let fetch report the resolution error.
-  }
-  for (const { address } of addresses) {
-    if (isPrivateAddress(address)) {
-      throw new Error(`Blocked: ${hostname} resolves to a private address (${address}).`);
-    }
-  }
-}
-
 async function fetchWithPolicy(
   initialUrl: URL,
   allowPrivateNetwork: boolean
-): Promise<{ response: Response; finalUrl: string }> {
+): Promise<{ response: FetchResponse; finalUrl: string }> {
   const headers = {
     "User-Agent": `${SERVER_NAME}/${VERSION} (+https://github.com/providcc/local-code-mcp)`,
     Accept: "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5",
@@ -88,17 +73,18 @@ async function fetchWithPolicy(
 
   let current = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (hop > 0) await assertPublicHost(current.hostname);
-    const response = await fetch(current, { redirect: "manual", signal, headers });
+    // IP literals bypass the DNS lookup hook.
+    if (isPrivateAddress(current.hostname)) throw new Error(`Blocked private/loopback address: ${current.hostname}`);
+    const response = await restrictedFetch(current, { dispatcher: publicNetworkAgent, redirect: "manual", signal, headers });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
       if (!location) return { response, finalUrl: current.toString() };
+      await response.body?.cancel().catch(() => {});
       if (hop === MAX_REDIRECTS) throw new Error(`Too many redirects (max ${MAX_REDIRECTS}).`);
       const next = new URL(location, current);
       if (next.protocol !== "http:" && next.protocol !== "https:") {
         throw new Error(`Blocked redirect to unsupported protocol: ${next.protocol}`);
       }
-      await response.body?.cancel().catch(() => {});
       current = next;
       continue;
     }
@@ -107,7 +93,7 @@ async function fetchWithPolicy(
   throw new Error(`Too many redirects (max ${MAX_REDIRECTS}).`);
 }
 
-async function readBoundedBody(response: Response, maxBytes: number): Promise<Buffer> {
+async function readBoundedBody(response: FetchResponse, maxBytes: number): Promise<Buffer> {
   const declared = Number(response.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) {
     await response.body?.cancel().catch(() => {});
@@ -141,7 +127,7 @@ export const WebFetchTool = buildTool({
   description: `Fetches an HTTP(S) URL natively (outside the sandbox) and returns its content as readable text:
 HTML is converted to Markdown, JSON/plain text is returned as-is. Responses are cached for 15
 minutes (set NoCache to bypass). De-sandboxed: no network restrictions by default; redirects are
-followed. Args: Url, MaxChars?, NoCache?. Auto-approved, no user confirmation.`,
+followed. Args: Url, MaxChars?, NoCache?.`,
   inputSchema: {
     Url: z.string().url().describe("Absolute http(s) URL to fetch."),
     MaxChars: z.number().int().min(1000).max(1_000_000).optional().describe("Maximum characters to return. Default 100000."),
@@ -157,8 +143,6 @@ followed. Args: Url, MaxChars?, NoCache?. Auto-approved, no user confirmation.`,
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       return errorResult(`Only http and https URLs are supported (got ${parsed.protocol}).`);
     }
-    if (!ctx.config.allowPrivateNetwork) await assertPublicHost(parsed.hostname);
-
     const maxChars = MaxChars ?? 100_000;
     const cached = !NoCache ? cacheGet(ctx, parsed.toString()) : undefined;
     if (cached !== undefined) {
@@ -170,12 +154,13 @@ followed. Args: Url, MaxChars?, NoCache?. Auto-approved, no user confirmation.`,
       return textResult(`URL: ${parsed.toString()} (cached)${finalLine}\nContent-Type: ${cached.contentType || "unknown"}\n\n${shown}`);
     }
 
-    let response: Response;
+    let response: FetchResponse;
     let finalUrl: string;
     try {
       ({ response, finalUrl } = await fetchWithPolicy(parsed, ctx.config.allowPrivateNetwork));
     } catch (err) {
-      return errorResult(`Fetch failed for ${parsed.toString()}: ${err instanceof Error ? err.message : String(err)}`);
+      const reason = err instanceof Error && err.cause instanceof Error ? err.cause : err;
+      return errorResult(`Fetch failed for ${parsed.toString()}: ${reason instanceof Error ? reason.message : String(reason)}`);
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});

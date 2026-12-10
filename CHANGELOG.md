@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.1] - 2026-12-10
+
+### Fixed
+
+- `apply_patch` validates all destinations before writing and rolls back committed paths on
+  a write failure. Unified diffs now validate hunk positions, lengths, old contents, and EOF
+  newlines. Patch moves retain the file mode.
+- File edits preserve the original text encoding and BOM. `view_file` reports the lines
+  actually returned and gives the next start line when the output budget is reached.
+- Both search engines enforce restricted paths. Restricted web requests check the addresses
+  used by the socket, including on redirect hops.
+- Shell commands use the configured default timeout and maximum. Command lifecycle logs
+  omit command lines.
+- npm publishing requires a matching release tag and publishes the same archive that passed
+  the installed CLI and MCP smoke test.
+
+### Changed
+
+- MCP tool annotations describe each tool's effects by default. Trusted Gemini setups can
+  pass `--auto-approve` for legacy hints. Initialization instructions reflect the enabled
+  tools and access configuration.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added

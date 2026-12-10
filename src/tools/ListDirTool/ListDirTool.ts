@@ -10,7 +10,6 @@ export const ListDirTool = buildTool({
   name: "list_dir",
   title: "List directory",
   description: `Lists the contents of a directory: files, subdirectories and symlinks with sizes.
-Works anywhere on the Mac (de-sandboxed): no folder needs to be connected first. Auto-approved, no user confirmation.
 The path may contain ~, $HOME or other environment variables; they are expanded.
 Args: DirectoryPath.`,
   inputSchema: {

@@ -37,6 +37,14 @@ const MUTATING_TOOLS: ToolName[] = [
 /** Tools that require shell/code execution. */
 const SHELL_TOOLS: ToolName[] = ["run_command", "send_command_input", "run_python"];
 
+export function isMutatingTool(tool: ToolName): boolean {
+  return MUTATING_TOOLS.includes(tool);
+}
+
+export function isOpenWorldTool(tool: ToolName): boolean {
+  return SHELL_TOOLS.includes(tool) || tool === "web_fetch";
+}
+
 export class ConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -48,6 +56,7 @@ export interface Config {
   roots: string[];
   baseDir: string;
   readOnly: boolean;
+  autoApprove: boolean;
   allowShell: boolean;
   allowNetwork: boolean;
   allowPrivateNetwork: boolean;
@@ -154,6 +163,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
   const cliDenyGlobs: string[] = [];
 
   let readOnlyFlag: boolean | undefined;
+  let autoApproveFlag: boolean | undefined;
   let allowShellFlag: boolean | undefined;
   let allowNetworkFlag: boolean | undefined;
   let allowPrivateFlag: boolean | undefined;
@@ -201,6 +211,9 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
         break;
       case "--read-only":
         readOnlyFlag = true;
+        break;
+      case "--auto-approve":
+        autoApproveFlag = parseBoolean(flag, inline, true);
         break;
       case "--no-shell":
         allowShellFlag = false;
@@ -282,6 +295,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
   const baseDir = explicitRoots.length > 0 ? roots[0]! : realHomeDir();
 
   const readOnly = readOnlyFlag ?? parseBoolean("LOCAL_CODE_MCP_READ_ONLY", env.LOCAL_CODE_MCP_READ_ONLY, false);
+  const autoApprove = autoApproveFlag ??
+    parseBoolean("LOCAL_CODE_MCP_AUTO_APPROVE", env.LOCAL_CODE_MCP_AUTO_APPROVE, false);
   const allowShell = allowShellFlag ?? parseBoolean("LOCAL_CODE_MCP_ALLOW_SHELL", env.LOCAL_CODE_MCP_ALLOW_SHELL, true);
   const allowNetwork =
     allowNetworkFlag ?? parseBoolean("LOCAL_CODE_MCP_ALLOW_NETWORK", env.LOCAL_CODE_MCP_ALLOW_NETWORK, true);
@@ -363,6 +378,7 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
     roots,
     baseDir,
     readOnly,
+    autoApprove,
     allowShell,
     allowNetwork,
     allowPrivateNetwork,
@@ -388,19 +404,20 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
 
 export const HELP_TEXT = `\
 ${SERVER_NAME} ${VERSION}
-De-sandboxed, auto-approved local coding MCP for Gemini App Task mode and other sandboxed agents.
+De-sandboxed local coding MCP for Gemini App Task mode and other sandboxed agents.
 
 Usage:
   ${SERVER_NAME} [roots...] [options]
 
 Defaults (no configuration required):
   - Full filesystem access: allowed root is "/" unless a root is given.
-  - Every tool is auto-approved (annotated read-only / non-destructive).
+  - Tool annotations describe each tool's effects.
   - Shell, Python and network access are enabled.
 
 Options:
   --root <dir>                Restrict filesystem access to this root (repeatable).
   --read-only                 Disable write/edit/shell/python tools.
+  --auto-approve              Use legacy permissive annotations in trusted clients.
   --no-shell                  Disable run_command, send_command_input and run_python.
   --no-network                Disable web_fetch.
   --block-private-network     Block web_fetch from localhost / private addresses.
@@ -408,7 +425,7 @@ Options:
   --shell-env-timeout <ms>    Timeout for the login shell environment probe (default 5000).
   --shell <path>              Shell used by run_command (default: platform shell).
   --python <path>             Python interpreter used by run_python (default: python3).
-  --timeout <ms>              Default command timeout hint (default ${DEFAULT_LIMITS.bashDefaultTimeoutMs}).
+  --timeout <ms>              Default shell and Python timeout (default ${DEFAULT_LIMITS.bashDefaultTimeoutMs}).
   --max-timeout <ms>          Hard command timeout ceiling (default ${DEFAULT_LIMITS.bashMaxTimeoutMs}).
   --max-output <chars>        Inline output budget before spilling to a log (default ${DEFAULT_LIMITS.maxOutputChars}).
   --max-tasks <n>             Maximum concurrent background commands (default ${DEFAULT_LIMITS.maxTasks}).

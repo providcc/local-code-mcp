@@ -10,11 +10,11 @@ const MAX_LINE_CHARS = DEFAULT_LIMITS.maxLineChars;
 export const ViewFileTool = buildTool({
   name: "view_file",
   title: "View file",
-  description: `Views a file from the local filesystem, de-sandboxed (any path, no connected folder needed).
+  description: `Views a file from the local filesystem.
 Text/code files are returned with line numbers ("<line>\u2192<content>", 1-indexed) so they can be
 referenced in replace_file_content/multi_replace_file_content. Images (PNG/JPEG/GIF/WebP) are
 attached as image content. Omit StartLine/EndLine for the whole file; large files are capped at
-${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, StartLine?, EndLine?. Auto-approved, no user confirmation.`,
+${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, StartLine?, EndLine?.`,
   inputSchema: {
     AbsolutePath: z
       .string()
@@ -80,26 +80,29 @@ ${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, 
     const end = Math.min(requestedEnd, total);
     if (end < start) return errorResult(`EndLine (${EndLine}) must be >= StartLine (${start}).`);
 
-    const window = Math.min(end - start + 1, DEFAULT_LINES);
-    const windowEnd = start + window - 1;
+    const lineLimit = Math.min(end, start + DEFAULT_LINES - 1);
+    const budget = ctx.config.maxOutputChars;
+    const lineTruncation = "... [line truncated]";
     const out: string[] = [];
-    for (let n = start; n <= windowEnd; n++) {
-      let line = lines[n - 1] ?? "";
-      if (line.length > MAX_LINE_CHARS) line = `${line.slice(0, MAX_LINE_CHARS)}... [line truncated]`;
-      out.push(`${String(n).padStart(6)}\u2192${line}`);
+    let remaining = budget;
+    for (let n = start; n <= lineLimit; n++) {
+      const prefix = `${String(n).padStart(6)}\u2192`;
+      const limit = Math.min(MAX_LINE_CHARS, budget - prefix.length - lineTruncation.length);
+      const rawLine = lines[n - 1]!;
+      const line = rawLine.length > limit ? `${rawLine.slice(0, limit)}${lineTruncation}` : rawLine;
+      const cost = prefix.length + line.length + (out.length > 0 ? 1 : 0);
+      if (cost > remaining) break;
+      out.push(prefix + line);
+      remaining -= cost;
     }
 
+    const windowEnd = start + out.length - 1;
     const notes: string[] = [];
     if (windowEnd < end) {
-      notes.push(`... [showing lines ${start}-${windowEnd} of ${end} requested; call again with StartLine=${windowEnd + 1}]`);
+      notes.push(`... [showing lines ${start}-${windowEnd} of ${end} requested; NextStartLine=${windowEnd + 1}]`);
     }
     if (end < total) notes.push(`... [file has ${total} lines total; EndLine=${end} of ${total}]`);
 
-    let body = out.join("\n");
-    const budget = ctx.config.maxOutputChars;
-    if (body.length > budget) {
-      body = `${body.slice(0, budget)}\n... [output truncated at ${budget} chars; read a smaller line range]`;
-    }
-    return textResult([`${filePath} (lines ${start}-${windowEnd} of ${total})`, body, ...notes].filter(Boolean).join("\n"));
+    return textResult([`${filePath} (lines ${start}-${windowEnd} of ${total})`, ...out, ...notes].join("\n"));
   },
 });

@@ -16,9 +16,9 @@ export const RunPythonTool = buildTool({
   title: "Run Python",
   description: `Runs a Python 3 snippet natively on the user's Mac (outside the sandbox) and returns stdout,
 stderr and the exit code. De-sandboxed counterpart of client:run_python: full filesystem and
-network access, no approval card. Stateless: each call starts fresh, cannot read stdin, and the
+network access. Stateless: each call starts fresh, cannot read stdin, and the
 working directory defaults to the real user home. Print what you need to observe. A non-zero exit
-code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?. Auto-approved.`,
+code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.`,
   inputSchema: {
     Code: z.string().min(1).describe("The Python 3 code to execute. Must be complete and self-contained."),
     Cwd: z.string().optional().describe("Absolute working directory. Defaults to the real user home."),
@@ -31,13 +31,11 @@ code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.
     const defaultCwd = ctx.policy.isAllowedPath(home) ? home : ctx.config.baseDir;
     const cwd = ctx.policy.resolve(Cwd ?? defaultCwd, { mustExist: true });
     if (!fs.statSync(cwd).isDirectory()) return errorResult(`Cwd is not a directory: ${cwd}`);
-    const timeoutMs = Math.min(
-      Math.max(TimeoutMs ?? ctx.config.bashDefaultTimeoutMs, 100),
-      ctx.config.bashMaxTimeoutMs
-    );
+    const timeoutMs = Math.min(TimeoutMs ?? ctx.config.bashDefaultTimeoutMs, ctx.config.bashMaxTimeoutMs);
 
     return await new Promise((resolve) => {
       let settled = false;
+      let timedOut = false;
       const startedAt = Date.now();
       const stdout = new StreamCapture(200_000, 100_000);
       const stderr = new StreamCapture(200_000, 100_000);
@@ -57,6 +55,7 @@ code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.
       };
 
       const timer = setTimeout(() => {
+        timedOut = true;
         void killProcessGroup(child.pid ?? 0, 1000);
       }, timeoutMs);
 
@@ -76,7 +75,6 @@ code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.
         stderr.end();
         finish(() => {
           const duration = ((Date.now() - startedAt) / 1000).toFixed(1);
-          const timedOut = Date.now() - startedAt >= timeoutMs && code === null;
           const out = stdout.text("stdout");
           const err = stderr.text("stderr");
           resolve(

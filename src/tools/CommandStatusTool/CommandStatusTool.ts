@@ -9,7 +9,7 @@ export const CommandStatusTool = buildTool({
 optionally waits for it to finish (WaitDurationSeconds up to 45). Output is incremental: each call
 returns only text produced since the previous call for that command. When the command is done the
 exit code is included. Prefer one long wait over tight polling loops.
-Args: CommandId, WaitDurationSeconds?, OutputCharacterCount?, Filter?. Auto-approved.`,
+Args: CommandId, WaitDurationSeconds?, OutputCharacterCount?, Filter?.`,
   inputSchema: {
     CommandId: z.string().min(1).describe("The command ID returned by a previous run_command call."),
     WaitDurationSeconds: z

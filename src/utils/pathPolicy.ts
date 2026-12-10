@@ -93,19 +93,32 @@ export class PathPolicy {
   }
 
   isDeniedPath(targetPath: string): boolean {
+    if (this.denyMatchers.length === 0) return false;
     const absolute = path.resolve(targetPath);
     const posixAbsolute = absolute.split(path.sep).join("/");
     const relatives = this.roots
       .map((root) => path.relative(root, absolute).split(path.sep).join("/"))
-      .filter((rel) => rel && !rel.startsWith(".."));
+      .filter((rel) => rel && rel !== ".." && !rel.startsWith("../") && !path.isAbsolute(rel));
 
-    for (const matcher of this.denyMatchers) {
-      if (matcher.test(posixAbsolute)) return true;
-      for (const rel of relatives) {
-        if (matcher.test(rel)) return true;
-      }
+    for (const candidate of [posixAbsolute, ...relatives]) {
+      let current = candidate;
+      do {
+        if (this.denyMatchers.some((matcher) => matcher.test(current))) return true;
+        const slash = current.lastIndexOf("/");
+        current = slash === 0 && current.length > 1 ? "/" : current.slice(0, Math.max(0, slash));
+      } while (current);
     }
     return false;
+  }
+
+  /** Enforce policy for paths enumerated by a search engine, without following symlink entries. */
+  isSearchPathAllowed(file: string): boolean {
+    if (this.isDeniedPath(file)) return false;
+    try {
+      return !fs.lstatSync(file).isSymbolicLink() && this.isAllowedPath(fs.realpathSync(file));
+    } catch {
+      return false;
+    }
   }
 
   isAllowedPath(realPath: string): boolean {

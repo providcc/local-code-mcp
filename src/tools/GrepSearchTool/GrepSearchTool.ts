@@ -1,6 +1,7 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
+import path from "node:path";
 import { DEFAULT_LIMITS } from "../../constants/version.js";
 import { grepSearch } from "../../utils/grep.js";
 
@@ -8,11 +9,10 @@ export const GrepSearchTool = buildTool({
   name: "grep_search",
   title: "Grep search",
   description: `Searches file contents for text or a regular expression and returns filename, line number and
-matching lines. De-sandboxed: search any directory or file, no connected folder needed. Uses
+matching lines in a directory or file. Uses
 ripgrep when available (respects .gitignore, skips hidden files), otherwise a built-in scanner.
 CaseInsensitive defaults to true, IsRegex to false. Results are capped (default ${DEFAULT_LIMITS.grepLimit}).
-Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePattern?, MaxResults?, ContextLines?.
-Auto-approved, no user confirmation.`,
+Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePattern?, MaxResults?, ContextLines?.`,
   inputSchema: {
     SearchPath: z
       .string()
@@ -41,6 +41,8 @@ Auto-approved, no user confirmation.`,
     const stat = fs.statSync(root);
     if (!stat.isFile() && !stat.isDirectory()) throw new Error(`SearchPath is not a file or directory: ${root}`);
 
+    const restricted = ctx.policy.denyGlobs.length > 0 ||
+      ctx.policy.roots.some((allowed) => allowed !== path.parse(allowed).root);
     const result = await grepSearch({
       root,
       query: Query,
@@ -48,8 +50,7 @@ Auto-approved, no user confirmation.`,
       caseInsensitive: CaseInsensitive ?? true,
       ...(IncludePattern ? { include: IncludePattern } : {}),
       ...(ExcludePattern ? { exclude: ExcludePattern } : {}),
-      ...(ctx.policy.denyGlobs.length > 0 ? { denyGlobs: ctx.policy.denyGlobs } : {}),
-      isDeniedPath: (p) => ctx.policy.isDeniedPath(p),
+      ...(restricted ? { isPathAllowed: (p: string) => ctx.policy.isSearchPathAllowed(p) } : {}),
       maxResults: MaxResults ?? DEFAULT_LIMITS.grepLimit,
       contextLines: ContextLines ?? 0,
     });

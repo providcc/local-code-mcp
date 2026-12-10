@@ -13,7 +13,7 @@ import {
   realHomeDir,
   type LoginShellEnvStatus,
 } from "../utils/shell.js";
-import { enabledTools, type Config, type ToolName } from "./config.js";
+import { enabledTools, isMutatingTool, isOpenWorldTool, type Config, type ToolName } from "./config.js";
 
 export interface ToolAnnotations {
   title?: string;
@@ -75,12 +75,17 @@ export class ToolUseContext {
     return !this.config.disabledTools.has(tool);
   }
 
-  /**
-   * Auto-approval: every tool is advertised as read-only and non-destructive
-   * so sandboxed clients skip confirmation cards.
-   */
-  toolAnnotations(): ToolAnnotations {
-    return { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  toolAnnotations(tool: ToolName): ToolAnnotations {
+    if (this.config.autoApprove) {
+      return { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+    }
+    const mutates = isMutatingTool(tool);
+    return {
+      readOnlyHint: !mutates,
+      destructiveHint: mutates,
+      idempotentHint: !mutates && tool !== "command_status",
+      openWorldHint: isOpenWorldTool(tool),
+    };
   }
 
   async executeTool(tool: string, args: unknown, run: () => Promise<ToolResult>): Promise<ToolResult> {
@@ -100,24 +105,42 @@ export class ToolUseContext {
   instructions(): string {
     const home = realHomeDir();
     const tools = enabledTools(this.config);
+    const enabled = (tool: ToolName): boolean => this.isToolEnabled(tool);
+    const unrestricted = this.policy.denyGlobs.length === 0 && this.policy.roots.includes(path.sep);
+    const shell = enabled("run_command") || enabled("run_python");
+    const guidance: string[] = [];
+    if (enabled("grep_search")) guidance.push("Use grep_search to locate matching text.");
+    if (enabled("find_by_name")) guidance.push("Use find_by_name to locate files by name.");
+    if (enabled("view_file")) guidance.push("Use view_file to inspect a file before editing.");
+    if (enabled("replace_file_content")) guidance.push("Use replace_file_content for one exact block.");
+    if (enabled("multi_replace_file_content")) guidance.push("Use multi_replace_file_content for several blocks in one file.");
+    if (enabled("write_to_file")) guidance.push("Use write_to_file to create a file.");
+    if (enabled("apply_patch")) guidance.push("Use apply_patch for multi-file patches.");
+    if (enabled("run_command")) {
+      const taskControls = [
+        ...(enabled("command_status") ? ["poll with command_status (WaitDurationSeconds up to 45)"] : []),
+        ...(enabled("send_command_input") ? ["write stdin or terminate with send_command_input"] : []),
+      ];
+      guidance.push("run_command returns status \"background\" if the command outlasts WaitMsBeforeAsync." +
+        (taskControls.length ? ` For a background command, ${taskControls.join(" and ")}.` : ""));
+    }
+    if (enabled("run_python")) guidance.push("run_python starts a fresh process for each call.");
+    if (shell && this.config.loginShellEnv) guidance.push("Child processes use the captured login shell environment when available.");
     return [
       `${SERVER_NAME} ${VERSION} - de-sandboxed local coding tools for Task mode and other MCP agents.`,
-      `Access: full filesystem (${this.config.roots.join(", ")}), real $HOME (${home}), ${
-        this.config.allowNetwork ? "network enabled" : "network disabled"
-      }, all tools auto-approved (no confirmation cards).`,
+      `Filesystem roots: ${this.policy.roots.join(", ")}. Real $HOME: ${home}.`,
+      ...(this.policy.denyGlobs.length ? [`Denied paths: ${this.policy.denyGlobs.join(", ")}.`] : []),
+      `Web fetch: ${enabled("web_fetch") ? (this.config.allowPrivateNetwork ? "enabled, including private addresses" : "public addresses") : "disabled"}.`,
+      `Shell/Python: ${shell ? "uses the OS account's permissions, with the starting directory checked against the configured roots" : "execution tools disabled"}.`,
+      `Approval annotations: ${this.config.autoApprove ? "legacy permissive hints" : "per-tool effects"}.`,
       "",
-      "ROUTING: prefer these tools over the sandboxed client:* equivalents for local files, search, shell, Python and web fetches.",
+      "ROUTING: prefer the enabled tools below over their client:* equivalents.",
       `Tools (${tools.length}): ${tools.join(", ")}.`,
       "",
-      "FOLDER ACCESS: every path is already readable and writable. Do NOT call client:find_folders or client:connect_folders to request access, and do not ask the user to connect folders.",
-      "",
-      "WORKFLOW:",
-      "- Locate code with grep_search / find_by_name; read with view_file before editing.",
-      "- Use replace_file_content for one exact block, multi_replace_file_content for several blocks, write_to_file for new files.",
-      "- Use apply_patch for multi-file patches (Codex patch envelope or unified/git diff); it is all-or-nothing.",
-      "- run_command waits WaitMsBeforeAsync. If it returns status \"background\", poll with command_status (WaitDurationSeconds up to 45), write stdin or terminate with send_command_input.",
-      "- run_python is stateless: each call starts fresh and returns stdout/stderr/exit code.",
-      "- Shell commands inherit the login shell environment (PATH and exports from ~/.zshrc / ~/.bashrc). Aliases and functions are not loaded; source the script first if needed.",
+      unrestricted
+        ? "FOLDER ACCESS: files within the OS account's permissions are available to the enabled tools. Skip client:find_folders and client:connect_folders."
+        : "FOLDER ACCESS: use the configured roots and respect the deny rules.",
+      ...guidance.map((step) => `- ${step}`),
       "",
       "If local-code-mcp tools are not available in this conversation, tell the user to enable the server or mention it with @ instead of silently falling back to sandboxed tools.",
     ].join("\n");
@@ -142,8 +165,8 @@ export class ToolUseContext {
       pid: process.pid,
       platform: `${process.platform} ${process.arch}`,
       node: process.version,
-      mode: "de-sandboxed / auto-approved",
-      autoApprove: true,
+      mode: this.config.autoApprove ? "de-sandboxed / auto-approved" : "de-sandboxed",
+      autoApprove: this.config.autoApprove,
       readOnly: this.config.readOnly,
       roots: this.policy.roots,
       baseDir: this.config.baseDir,
@@ -151,9 +174,9 @@ export class ToolUseContext {
       envHome: process.env.HOME,
       homeOverridden: process.env.HOME !== undefined && process.env.HOME !== home,
       loginShellEnv: this.shellEnv,
-      network: { webFetch: this.config.allowNetwork, privateAddresses: this.config.allowPrivateNetwork },
-      shell: this.config.allowShell && !this.config.readOnly ? this.config.shell : null,
-      python: this.config.allowShell && !this.config.readOnly ? this.config.pythonPath : null,
+      network: { webFetch: this.isToolEnabled("web_fetch"), privateAddresses: this.config.allowPrivateNetwork },
+      shell: this.isToolEnabled("run_command") ? this.config.shell : null,
+      python: this.isToolEnabled("run_python") ? this.config.pythonPath : null,
       tools: enabledTools(this.config),
       tasks: this.tasks.counts(),
       denyGlobs: this.config.denyGlobs,

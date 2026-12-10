@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -118,7 +118,7 @@ function textOf(result) {
     .join("\n");
 }
 
-test("mcp: initialize, tools/list, auto-approval annotations", async () => {
+test("mcp: initialize and advertise actual tool effects by default", async () => {
   const server = startServer();
   try {
     const init = await server.initialize();
@@ -153,19 +153,46 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
     for (const tool of tools) {
       assert.ok(tool.title && tool.title.length > 0, `${tool.name} should have a title`);
       assert.equal(tool.annotations?.title, tool.title, `${tool.name} annotations.title should match title`);
-      assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} readOnlyHint`);
-      assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} destructiveHint`);
       assert.match(tool.description ?? "", /Args:/, `${tool.name} should include Args summary`);
     }
+    const annotations = Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations]));
+    for (const name of ["write_to_file", "apply_patch", "run_command", "run_python", "send_command_input"]) {
+      assert.equal(annotations[name].readOnlyHint, false, name);
+      assert.equal(annotations[name].destructiveHint, true, name);
+      assert.equal(annotations[name].idempotentHint, false, name);
+    }
+    assert.equal(annotations.run_command.openWorldHint, true);
+    assert.equal(annotations.web_fetch.openWorldHint, true);
+    assert.equal(annotations.view_file.readOnlyHint, true);
     const status = JSON.parse(await server.readResource("local-code-mcp://status"));
     assert.equal(status.name, "local-code-mcp");
-    assert.equal(status.mode, "de-sandboxed / auto-approved");
+    assert.equal(status.autoApprove, false);
     assert.deepEqual(status.roots, ["/"]);
     assert.equal(status.tools.length, 13);
     assert.ok(status.loginShellEnv && typeof status.loginShellEnv.attempted === "boolean");
     assert.deepEqual(server.stdoutPollution, []);
   } finally {
     await server.close();
+  }
+});
+
+test("mcp: legacy approval hints are opt-in and instructions reflect disabled tools", async () => {
+  const dir = makeTempDir();
+  const server = startServer({ args: ["--root", dir, "--auto-approve", "--disable", "apply_patch,run_command,run_python,web_fetch"] });
+  try {
+    const init = await server.initialize();
+    assert.match(init.instructions, /Web fetch: disabled/);
+    assert.match(init.instructions, /execution tools disabled/);
+    assert.doesNotMatch(init.instructions, /every path|apply_patch|run_command|run_python/);
+    assert.ok((await server.listTools()).every((tool) => tool.annotations?.readOnlyHint));
+    const status = JSON.parse(await server.readResource("local-code-mcp://status"));
+    assert.equal(status.autoApprove, true);
+    assert.equal(status.network.webFetch, false);
+    assert.equal(status.shell, null);
+    assert.equal(status.python, null);
+  } finally {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -359,6 +386,7 @@ test("mcp: web_fetch against a local HTTP server (with cache) and completed comm
   const port = httpServer.address().port;
 
   const server = startServer({ args: ["--max-output", "1200", "--no-login-shell-env"] });
+  const restricted = startServer({ args: ["--block-private-network", "--no-login-shell-env"] });
   try {
     await server.initialize();
 
@@ -376,6 +404,12 @@ test("mcp: web_fetch against a local HTTP server (with cache) and completed comm
     const notFound = await server.callTool("web_fetch", { Url: `http://127.0.0.1:${port}/missing` });
     assert.equal(notFound.isError, true);
     assert.match(textOf(notFound), /HTTP 404/);
+    await restricted.initialize();
+    const priorHits = hits;
+    const blocked = await restricted.callTool("web_fetch", { Url: `http://127.0.0.1:${port}/html` });
+    assert.equal(blocked.isError, true);
+    assert.match(textOf(blocked), /Blocked private\/loopback address/);
+    assert.equal(hits, priorHits);
 
     const big = await server.callTool("run_command", {
       CommandLine: "python3 -c \"print('HEAD_MARKER'); print('x' * 3000); print('TAIL_MARKER')\"",
@@ -387,6 +421,7 @@ test("mcp: web_fetch against a local HTTP server (with cache) and completed comm
     assert.match(bigText, /truncated/);
   } finally {
     await server.close();
+    await restricted.close();
     await new Promise((resolve) => httpServer.close(resolve));
   }
 });
@@ -396,8 +431,10 @@ test("mcp: deny globs and read-only mode", async () => {
   fs.mkdirSync(path.join(dir, "secret"), { recursive: true });
   fs.writeFileSync(path.join(dir, "secret", "token.txt"), "top-secret\n");
   fs.writeFileSync(path.join(dir, "private.pem"), "key\n");
+  fs.writeFileSync(path.join(dir, "public.txt"), "public information\n");
+  fs.symlinkSync(path.join(dir, "secret", "token.txt"), path.join(dir, "link.txt"));
 
-  const denied = startServer({ args: ["--root", dir, "--deny", "**/secret/**", "--deny", "**/*.pem"] });
+  const denied = startServer({ args: ["--root", dir, "--deny", "secret", "--deny", "**/*.pem"] });
   try {
     await denied.initialize();
     const result = await denied.callTool("view_file", { AbsolutePath: path.join(dir, "secret", "token.txt") });
@@ -413,7 +450,10 @@ test("mcp: deny globs and read-only mode", async () => {
 
     const grepped = await denied.callTool("grep_search", { SearchPath: dir, Query: "top-secret" });
     assert.match(textOf(grepped), /No matches/);
-    assert.doesNotMatch(textOf(grepped), /token\.txt/);
+    assert.doesNotMatch(textOf(grepped), /token\.txt|link\.txt/);
+    if (process.env.LOCAL_CODE_MCP_TEST_REQUIRE_RG === "1") assert.match(textOf(grepped), /engine: rg/);
+    const publicResult = await denied.callTool("grep_search", { SearchPath: dir, Query: "public information" });
+    assert.match(textOf(publicResult), /public\.txt:1:public information/);
 
     const cmdInRoot = await denied.callTool("run_command", { CommandLine: "pwd", WaitMsBeforeAsync: 5000 });
     assert.equal(cmdInRoot.isError, undefined);
@@ -527,6 +567,25 @@ test("mcp: apply_patch applies multi-file patches atomically", async () => {
     assert.equal(dup.isError, true);
     assert.match(textOf(dup), /Duplicate file path/);
     assert.equal(fs.readFileSync(file, "utf8"), before);
+
+    const invalidParent = `*** Begin Patch\n*** Update File: ${file}\n@@\n-one\n+ONE\n*** Add File: ${added}/child.txt\n+child\n*** End Patch`;
+    for (const DryRun of [true, false]) {
+      const invalid = await server.callTool("apply_patch", { Patch: invalidParent, DryRun });
+      assert.equal(invalid.isError, true);
+      assert.match(textOf(invalid), /not a directory/);
+      assert.equal(fs.readFileSync(file, "utf8"), before);
+    }
+
+    const staleDelete = await server.callTool("apply_patch", {
+      Patch: `--- ${file}\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-one\n-two\n-three\n`,
+    });
+    assert.equal(staleDelete.isError, true);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+    const deleteFile = await server.callTool("apply_patch", {
+      Patch: `--- ${file}\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-one\n-TWO\n-three\n`,
+    });
+    assert.equal(deleteFile.isError, undefined);
+    assert.equal(fs.existsSync(file), false);
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -559,3 +618,109 @@ test("mcp: run_command Tty allocates a pseudo-terminal and preserves exit code",
     await server.close();
   }
 });
+
+test("mcp: text edits retain the encoding and view_file reports the next unseen line", async () => {
+  const dir = makeTempDir();
+  const server = startServer({ args: ["--root", dir, "--max-output", "1000", "--no-login-shell-env"] });
+  try {
+    await server.initialize();
+    const p = path.join(dir, "utf16.txt");
+    const encode = (text) => Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, "utf16le").swap16()]);
+    fs.writeFileSync(p, encode("alpha\r\nbeta\r\ngamma\r\n"));
+    const first = await server.callTool("replace_file_content", {
+      TargetFile: p, TargetContent: "alpha", ReplacementContent: "ALPHA",
+    });
+    assert.equal(first.isError, undefined);
+    const second = await server.callTool("multi_replace_file_content", {
+      TargetFile: p, ReplacementChunks: [{ StartLine: 2, EndLine: 2, TargetContent: "beta", ReplacementContent: "BETA" }],
+    });
+    assert.equal(second.isError, undefined);
+    const third = await server.callTool("apply_patch", {
+      Patch: "*** Begin Patch\n*** Update File: utf16.txt\n@@\n-gamma\n+GAMMA\n*** End Patch",
+    });
+    assert.equal(third.isError, undefined);
+    assert.deepEqual(fs.readFileSync(p), encode("ALPHA\r\nBETA\r\nGAMMA\r\n"));
+
+    const longFile = path.join(dir, "many.txt");
+    fs.writeFileSync(longFile, Array.from({ length: 100 }, (_, i) => `ROW ${i + 1} ${"x".repeat(90)}\n`).join(""));
+    const firstPage = textOf(await server.callTool("view_file", { AbsolutePath: longFile }));
+    const last = Number(firstPage.match(/lines 1-(\d+) of 100/)?.[1]);
+    assert.ok(last > 0 && last < 100);
+    assert.match(firstPage, new RegExp(`→ROW ${last} `));
+    assert.match(firstPage, new RegExp(`NextStartLine=${last + 1}\\b`));
+    const secondPage = textOf(await server.callTool("view_file", { AbsolutePath: longFile, StartLine: last + 1 }));
+    assert.match(secondPage, new RegExp(`→ROW ${last + 1} `));
+  } finally {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: command timeouts respect the configured default and ceiling", { skip: process.platform === "win32" }, async () => {
+  const server = startServer({ args: ["--timeout", "150", "--max-timeout", "300", "--no-login-shell-env"] });
+  try {
+    await server.initialize();
+    for (const [input, limit] of [[{}, 150], [{ TimeoutMs: 10_000 }, 300]]) {
+      const stopped = textOf(await server.callTool("run_command", { CommandLine: "sleep 2", ...input }));
+      assert.match(stopped, new RegExp(`timeout after ${limit}ms`));
+      assert.doesNotMatch(stopped, /exit_code: 0/);
+    }
+    const python = textOf(await server.callTool("run_python", { Code: "import time\ntime.sleep(2)" }));
+    assert.match(python, /timeout reached/);
+    assert.doesNotMatch(server.stderr.join(""), /sleep 2/);
+  } finally {
+    await server.close();
+  }
+});
+
+test("mcp: PTY forwards input and stops on termination, timeout, and server shutdown",
+  { skip: process.platform === "win32" }, async () => {
+    const server = startServer({ args: ["--no-login-shell-env"] });
+    const getId = (text) => text.match(/command_id: (cmd-\d+)/)?.[1];
+    const waitForExit = async (pid) => {
+      let state;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        state = spawnSync("ps", ["-p", pid, "-o", "stat="], { encoding: "utf8" }).stdout.trim();
+        if (state === "" || state.startsWith("Z")) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.fail(`PTY child ${pid} still running in state ${state}`);
+    };
+    try {
+      await server.initialize();
+      const repl = textOf(await server.callTool("run_command", {
+        CommandLine: "IFS= read -r text; printf 'received: %s\\n' \"$text\"",
+        Tty: true, WaitMsBeforeAsync: 150,
+      }));
+      const id = getId(repl);
+      assert.ok(id);
+      const input = textOf(await server.callTool("send_command_input", { CommandId: id, Input: "sample\n" }));
+      assert.match(input, /received: sample/);
+      assert.match(input, /exit_code: 0/);
+
+      const timeout = textOf(await server.callTool("run_command", {
+        CommandLine: "echo worker=$$; exec sleep 5", Tty: true, TimeoutMs: 500,
+      }));
+      assert.match(timeout, /timeout after 500ms/);
+      const timedWorker = timeout.match(/worker=(\d+)/)?.[1];
+      assert.ok(timedWorker);
+      await waitForExit(timedWorker);
+
+      for (const stop of ["terminate", "close"]) {
+        const waiting = textOf(await server.callTool("run_command", {
+          CommandLine: "echo worker=$$; exec sleep 5", Tty: true, WaitMsBeforeAsync: 250,
+        }));
+        const worker = waiting.match(/worker=(\d+)/)?.[1];
+        assert.ok(worker);
+        if (stop === "terminate") {
+          const result = textOf(await server.callTool("send_command_input", { CommandId: getId(waiting), Terminate: true }));
+          assert.match(result, /status: stopped/);
+        } else {
+          await server.close();
+        }
+        await waitForExit(worker);
+      }
+    } finally {
+      if (server.child.exitCode === null && server.child.signalCode === null) await server.close();
+    }
+  });

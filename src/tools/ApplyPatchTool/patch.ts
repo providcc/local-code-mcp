@@ -14,8 +14,12 @@ export interface PatchHunk {
   header?: string;
   oldLines: string[];
   newLines: string[];
-  /** 1-based old start line from a unified diff header (a hint for locating the hunk). */
+  /** 1-based start line, or the preceding line number for an empty range. */
   oldStart?: number;
+  newStart?: number;
+  oldNoNewline?: boolean;
+  newNoNewline?: boolean;
+  endOfFile?: boolean;
   /** Count of lines that are genuinely added / removed (context excluded). */
   addedCount?: number;
   removedCount?: number;
@@ -28,6 +32,8 @@ export interface PatchFileChange {
   hunks: PatchHunk[];
   /** Lines of an added file (kind === "add"). */
   addLines?: string[];
+  addMode?: number;
+  unified?: boolean;
 }
 
 export class PatchParseError extends Error {
@@ -37,20 +43,37 @@ export class PatchParseError extends Error {
   }
 }
 
-function stripDiffPrefix(rawPath: string): string {
-  const withoutTimestamp = rawPath.split("\t")[0]!.trim();
-  if (withoutTimestamp.startsWith("a/") || withoutTimestamp.startsWith("b/")) return withoutTimestamp.slice(2);
-  return withoutTimestamp;
+function readDiffPath(rawPath: string): string {
+  const headerPath = rawPath.split("\t")[0]!;
+  const quoted = headerPath.match(/^"((?:[^"\\]|\\.)*)"$/)?.[1];
+  if (quoted === undefined) {
+    if (!headerPath || headerPath.startsWith('"')) throw new PatchParseError("Invalid diff path.");
+    return headerPath;
+  }
+  const escapes: Record<string, string> = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", '"': '"', "\\": "\\" };
+  const bytes: Buffer[] = [];
+  for (const token of quoted.match(/\\[0-7]{3}|\\.|[^\\]+/g) ?? []) {
+    if (!token.startsWith("\\")) bytes.push(Buffer.from(token));
+    else if (token.length === 4) bytes.push(Buffer.from([Number.parseInt(token.slice(1), 8)]));
+    else if (Object.hasOwn(escapes, token[1]!)) bytes.push(Buffer.from(escapes[token[1]!]!));
+    else throw new PatchParseError("Unsupported escape in diff path.");
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(bytes));
+}
+
+function stripDiffPrefix(filePath: string, prefix: string): string {
+  return filePath.startsWith(prefix) ? filePath.slice(prefix.length) : filePath;
 }
 
 export function parsePatch(patch: string): PatchFileChange[] {
   const lines = patch.replace(/\r\n/g, "\n").split("\n");
+  if (lines.at(-1) === "") lines.pop();
   let first = 0;
   while (first < lines.length && lines[first]!.trim() === "") first += 1;
   const head = lines[first]?.trim() ?? "";
   if (head === "*** Begin Patch") return parseCodexPatch(lines, first + 1);
   if (head.startsWith("diff --git ") || head.startsWith("--- ") || head.startsWith("+++ ") || head.startsWith("@@")) {
-    return parseUnifiedDiff(lines, first);
+    return parseUnifiedDiff(lines, first).map((change) => ({ ...change, unified: true }));
   }
   throw new PatchParseError(
     "Unrecognized patch format. Use a Codex patch (*** Begin Patch ... *** End Patch) or a unified/git diff (---/+++/@@)."
@@ -72,7 +95,7 @@ function parseCodexPatch(lines: string[], start: number): PatchFileChange[] {
 
   for (let i = start; i < lines.length; i++) {
     const line = lines[i]!;
-    if (line.trim() === "*** End Patch") {
+    if (line === "*** End Patch") {
       flush();
       sawEnd = true;
       break;
@@ -93,8 +116,14 @@ function parseCodexPatch(lines: string[], start: number): PatchFileChange[] {
       continue;
     }
     if (line.startsWith("*** Move to: ")) {
-      if (!current) throw new PatchParseError("Move directive outside of a file section.");
+      if (current?.kind !== "update" || current.moveTo || currentHunk) {
+        throw new PatchParseError("Move directive must occur once before the hunks of an Update File section.");
+      }
       current.moveTo = line.slice("*** Move to: ".length).trim();
+      continue;
+    }
+    if (line === "*** End of File" && currentHunk && !currentHunk.endOfFile) {
+      currentHunk.endOfFile = true;
       continue;
     }
     if (line.startsWith("*** ")) throw new PatchParseError(`Unknown patch directive: ${line}`);
@@ -124,6 +153,7 @@ function parseCodexPatch(lines: string[], start: number): PatchFileChange[] {
       if (line.trim() === "") continue;
       throw new PatchParseError(`Update hunk for "${current.path}" must start with "@@".`);
     }
+    if (currentHunk.endOfFile) throw new PatchParseError("Unexpected content after End of File.");
     if (line.startsWith("+")) {
       currentHunk.newLines.push(line.slice(1));
       currentHunk.addedCount = (currentHunk.addedCount ?? 0) + 1;
@@ -144,110 +174,158 @@ function parseCodexPatch(lines: string[], start: number): PatchFileChange[] {
   return files;
 }
 
+function rangeOffset(start: number, count: number): number {
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || (start === 0 && count > 0)) {
+    throw new PatchParseError("Invalid unified diff range.");
+  }
+  return count === 0 ? start : start - 1;
+}
+
+const NO_NEWLINE = "\\ No newline at end of file";
+
+function readUnifiedHunk(lines: string[], start: number): { hunk: PatchHunk; next: number } {
+  const header = lines[start]!;
+  const match = header.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s.*)?$/);
+  if (!match) throw new PatchParseError(`Invalid hunk header: ${header}`);
+  const oldStart = Number(match[1]);
+  const newStart = Number(match[3]);
+  const oldCount = Number(match[2] ?? 1);
+  const newCount = Number(match[4] ?? 1);
+  rangeOffset(oldStart, oldCount);
+  rangeOffset(newStart, newCount);
+  if (oldCount === 0 && newCount === 0) throw new PatchParseError("Empty unified diff hunk.");
+
+  const hunk: PatchHunk = { oldStart, newStart, oldLines: [], newLines: [], addedCount: 0, removedCount: 0 };
+  let next = start + 1;
+  while (hunk.oldLines.length < oldCount || hunk.newLines.length < newCount) {
+    const line = lines[next++];
+    const mark = line?.[0];
+    if (line === undefined || (mark !== " " && mark !== "-" && mark !== "+")) {
+      throw new PatchParseError(`Incomplete hunk: ${header}`);
+    }
+    const noNewline = lines[next] === NO_NEWLINE;
+    if (mark !== "+") {
+      if (hunk.oldLines.length === oldCount || hunk.oldNoNewline) {
+        throw new PatchParseError(`Unexpected old line in hunk: ${header}`);
+      }
+      hunk.oldLines.push(line.slice(1));
+      if (noNewline) hunk.oldNoNewline = true;
+    }
+    if (mark !== "-") {
+      if (hunk.newLines.length === newCount || hunk.newNoNewline) {
+        throw new PatchParseError(`Unexpected new line in hunk: ${header}`);
+      }
+      hunk.newLines.push(line.slice(1));
+      if (noNewline) hunk.newNoNewline = true;
+    }
+    if (mark === "+") hunk.addedCount! += 1;
+    if (mark === "-") hunk.removedCount! += 1;
+    if (noNewline) next += 1;
+  }
+  return { hunk, next };
+}
+
+interface DiffMetadata {
+  addMode?: number;
+  renameFrom?: string;
+  renameTo?: string;
+  fileHeader?: string;
+  emptyChange?: "add" | "delete";
+}
+
 function parseUnifiedDiff(lines: string[], start: number): PatchFileChange[] {
   const files: PatchFileChange[] = [];
-  let current: PatchFileChange | undefined;
-  let currentHunk: PatchHunk | undefined;
-  let oldRemaining = 0;
-  let newRemaining = 0;
+  let metadata: DiffMetadata = {};
+  let hasGitHeader = false;
 
-  const finishHunk = (): void => {
-    currentHunk = undefined;
-    oldRemaining = 0;
-    newRemaining = 0;
-  };
-  const finishFile = (): void => {
-    finishHunk();
-    if (current) {
-      if (!current.path) {
-        throw new PatchParseError("Unified diff section has no file path (binary or unsupported diff header).");
-      }
-      if (current.kind === "add") {
-        current.addLines = current.hunks.flatMap((h) => h.newLines);
-      }
-      files.push(current);
+  const finishMetadata = (): void => {
+    const { renameFrom, renameTo, emptyChange, fileHeader, addMode } = metadata;
+    if (renameFrom && renameTo) {
+      files.push({ path: renameFrom, kind: "update", moveTo: renameTo, hunks: [] });
+    } else if (emptyChange && fileHeader) {
+      const fileName = fileHeader.match(/^a\/(.+) b\/\1$/)?.[1];
+      if (!fileName) throw new PatchParseError("Unsupported empty-file diff header.");
+      files.push({ path: fileName, kind: emptyChange, hunks: [], ...(addMode !== undefined ? { addMode } : {}) });
+    } else if (hasGitHeader) {
+      throw new PatchParseError("Git diff section has no supported file changes.");
     }
-    current = undefined;
+    metadata = {};
+    hasGitHeader = false;
   };
 
-  for (let i = start; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line.startsWith("\\ No newline")) continue;
-
+  let i = start;
+  while (i < lines.length) {
+    const line = lines[i++]!;
+    if (line === "") continue;
     if (line.startsWith("diff --git ")) {
-      finishFile();
-      current = { path: "", kind: "update", hunks: [] };
+      finishMetadata();
+      hasGitHeader = true;
+      metadata.fileHeader = line.slice("diff --git ".length);
       continue;
     }
-    if (!currentHunk && current && line.startsWith("rename from ")) {
-      current.path = line.slice("rename from ".length).trim();
+    if (hasGitHeader && /^(new file mode|deleted file mode) 100(644|755)$/.test(line)) {
+      metadata.emptyChange = line.startsWith("new") ? "add" : "delete";
+      if (metadata.emptyChange === "add") metadata.addMode = Number.parseInt(line.slice(-3), 8);
       continue;
     }
-    if (!currentHunk && current && line.startsWith("rename to ")) {
-      current.moveTo = line.slice("rename to ".length).trim();
+    if (hasGitHeader && /^index [\da-f]+\.\.[\da-f]+(?: 100(?:644|755))?$/.test(line)) continue;
+    if (hasGitHeader && /^similarity index \d+%$/.test(line)) continue;
+    if (hasGitHeader && line.startsWith("rename from ")) {
+      metadata.renameFrom = readDiffPath(line.slice("rename from ".length));
       continue;
     }
-    if (line.startsWith("--- ")) {
-      if (current && current.hunks.length > 0) finishFile();
-      const oldPath = line.slice(4).trim();
-      const plus = lines[i + 1];
-      if (!plus || !plus.startsWith("+++ ")) throw new PatchParseError(`Expected "+++ " after "${line}".`);
-      const newPath = plus.slice(4).trim();
-      i += 1;
-      if (oldPath === "/dev/null") {
-        current = { path: stripDiffPrefix(newPath), kind: "add", hunks: [], addLines: [] };
-      } else if (newPath === "/dev/null") {
-        current = { path: stripDiffPrefix(oldPath), kind: "delete", hunks: [] };
-      } else {
-        const oldClean = stripDiffPrefix(oldPath);
-        const newClean = stripDiffPrefix(newPath);
-        current = {
-          path: oldClean,
-          kind: "update",
-          ...(oldClean !== newClean ? { moveTo: newClean } : {}),
-          hunks: [],
-        };
-      }
+    if (hasGitHeader && line.startsWith("rename to ")) {
+      metadata.renameTo = readDiffPath(line.slice("rename to ".length));
       continue;
     }
-    if (line.startsWith("@@")) {
-      if (!current) throw new PatchParseError("Hunk before file header.");
-      const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
-      if (!match) throw new PatchParseError(`Invalid hunk header: ${line}`);
-      currentHunk = {
-        oldLines: [],
-        newLines: [],
-        oldStart: Number(match[1]),
-        addedCount: 0,
-        removedCount: 0,
-      };
-      oldRemaining = match[2] === undefined ? 1 : Number(match[2]);
-      newRemaining = match[4] === undefined ? 1 : Number(match[4]);
-      current.hunks.push(currentHunk);
-      continue;
+    if (!line.startsWith("--- ") || !lines[i]?.startsWith("+++ ")) {
+      throw new PatchParseError(`Unsupported unified diff line: ${line}`);
     }
-    if (!currentHunk) continue; // index lines, mode lines, etc.
 
-    const text = line.length > 0 ? line.slice(1) : "";
-    if (line.startsWith("+")) {
-      currentHunk.newLines.push(text);
-      currentHunk.addedCount = (currentHunk.addedCount ?? 0) + 1;
-      newRemaining -= 1;
-    } else if (line.startsWith("-")) {
-      currentHunk.oldLines.push(text);
-      currentHunk.removedCount = (currentHunk.removedCount ?? 0) + 1;
-      oldRemaining -= 1;
-    } else if (line.startsWith(" ") || line === "") {
-      currentHunk.oldLines.push(line === "" ? "" : text);
-      currentHunk.newLines.push(line === "" ? "" : text);
-      oldRemaining -= 1;
-      newRemaining -= 1;
-    } else {
-      continue; // "\ No newline..." handled above; anything else is metadata.
+    const oldPath = readDiffPath(line.slice(4));
+    const newPath = readDiffPath(lines[i++]!.slice(4));
+    if (oldPath === "/dev/null" && newPath === "/dev/null") throw new PatchParseError("Diff has no file path.");
+    const hasPrefixes = hasGitHeader || oldPath === "/dev/null" || newPath === "/dev/null" ||
+      (oldPath.startsWith("a/") && newPath.startsWith("b/"));
+    const oldClean = hasPrefixes ? stripDiffPrefix(oldPath, "a/") : oldPath;
+    const newClean = hasPrefixes ? stripDiffPrefix(newPath, "b/") : newPath;
+    const hunks: PatchHunk[] = [];
+    let oldEnd = 0;
+    let lineDelta = 0;
+    while (lines[i]?.startsWith("@@")) {
+      const { hunk, next } = readUnifiedHunk(lines, i);
+      const oldOffset = rangeOffset(hunk.oldStart!, hunk.oldLines.length);
+      const newOffset = rangeOffset(hunk.newStart!, hunk.newLines.length);
+      if (oldOffset < oldEnd || oldOffset + lineDelta !== newOffset) {
+        throw new PatchParseError("Unified diff hunks overlap or disagree on line positions.");
+      }
+      oldEnd = oldOffset + hunk.oldLines.length;
+      lineDelta += hunk.newLines.length - hunk.oldLines.length;
+      hunks.push(hunk);
+      i = next;
     }
-    if (oldRemaining <= 0 && newRemaining <= 0) finishHunk();
+    if (hunks.length === 0) throw new PatchParseError("Unified file header has no hunks.");
+
+    if (oldPath === "/dev/null") {
+      files.push({ path: newClean, kind: "add", hunks, addLines: hunks.flatMap((h) => h.newLines),
+        ...(metadata.addMode !== undefined ? { addMode: metadata.addMode } : {}) });
+    } else if (newPath === "/dev/null") {
+      files.push({ path: oldClean, kind: "delete", hunks });
+    } else {
+      if (oldClean !== newClean && !(metadata.renameFrom && metadata.renameTo) &&
+          !(oldPath.startsWith("a/") && newPath.startsWith("b/"))) {
+        throw new PatchParseError("Ambiguous unified diff paths. Use identical paths or an explicit Git rename.");
+      }
+      if ((metadata.renameFrom && metadata.renameFrom !== oldClean) ||
+          (metadata.renameTo && metadata.renameTo !== newClean)) {
+        throw new PatchParseError("Git rename metadata disagrees with the file headers.");
+      }
+      files.push({ path: oldClean, kind: "update", hunks, ...(oldClean !== newClean ? { moveTo: newClean } : {}) });
+    }
+    metadata = {};
+    hasGitHeader = false;
   }
-  finishFile();
+  finishMetadata();
   if (files.length === 0) throw new PatchParseError("Unified diff contains no file changes.");
   return files;
 }
@@ -267,32 +345,20 @@ function locateHunk(
   lines: string[],
   oldLines: string[],
   searchFrom: number,
-  hint?: number
+  endOfFile?: boolean
 ): LocatedHunk | undefined {
   if (oldLines.length === 0) {
-    const index = Math.min(Math.max(hint ?? searchFrom, 0), lines.length);
+    const index = endOfFile ? lines.length : searchFrom;
     return { index, fuzzy: "exact" };
   }
   const maxStart = lines.length - oldLines.length;
-  if (maxStart < 0) return undefined;
+  if (maxStart < searchFrom) return undefined;
 
   for (const mode of ["exact", "trim-end", "trim"] as const) {
-    // Try the hinted position first, then search forward, then backward.
-    const hinted = hint !== undefined ? Math.min(Math.max(hint, searchFrom), maxStart) : undefined;
-    const tryAt = (index: number): LocatedHunk | undefined => {
-      for (let k = 0; k < oldLines.length; k++) {
-        if (!lineMatches(lines[index + k] ?? "", oldLines[k]!, mode)) return undefined;
+    for (let index = endOfFile ? maxStart : searchFrom; index <= maxStart; index++) {
+      if (oldLines.every((line, offset) => lineMatches(lines[index + offset]!, line, mode))) {
+        return { index, fuzzy: mode };
       }
-      return { index, fuzzy: mode };
-    };
-    if (hinted !== undefined) {
-      const hit = tryAt(hinted);
-      if (hit) return hit;
-    }
-    for (let index = searchFrom; index <= maxStart; index++) {
-      if (index === hinted) continue;
-      const hit = tryAt(index);
-      if (hit) return hit;
     }
   }
   return undefined;
@@ -308,30 +374,51 @@ export function applyHunksToText(
   hunks: PatchHunk[],
   filePath: string
 ): { text: string; added: number; removed: number; fuzzyHunks: number } {
-  const hasTrailingNewline = original.endsWith("\n");
+  if (hunks.length === 0) return { text: original, added: 0, removed: 0, fuzzyHunks: 0 };
+  let hasTrailingNewline = original.endsWith("\n");
   const crlf = (original.match(/\r\n/g) ?? []).length;
   const lf = (original.match(/(?<!\r)\n/g) ?? []).length;
   const eol = crlf > lf ? "\r\n" : "\n";
-  const lines = original === "" ? [] : original.split(/\r?\n/);
+  let lines = original === "" ? [] : original.split(/\r?\n/);
   if (hasTrailingNewline) lines.pop();
 
   let searchFrom = 0;
-  let delta = 0;
   let added = 0;
   let removed = 0;
   let fuzzyHunks = 0;
+  let reachedNewEof = false;
 
   for (const [hunkIndex, hunk] of hunks.entries()) {
-    const hint = hunk.oldStart !== undefined ? Math.max(0, hunk.oldStart - 1 + delta) : undefined;
-    const located = locateHunk(lines, hunk.oldLines, searchFrom, hint);
+    let located: LocatedHunk | undefined;
+    if (hunk.newStart !== undefined) {
+      const index = rangeOffset(hunk.newStart, hunk.newLines.length);
+      const end = index + hunk.oldLines.length;
+      const reachesEnd = end === lines.length;
+      const oldEofMatches = hunk.oldLines.length === 0 ||
+        Boolean(hunk.oldNoNewline) === (reachesEnd && !hasTrailingNewline);
+      if (!reachedNewEof && index >= searchFrom && end <= lines.length && oldEofMatches &&
+          (!hunk.newNoNewline || reachesEnd) &&
+          hunk.oldLines.every((line, offset) => line === lines[index + offset])) {
+        located = { index, fuzzy: "exact" };
+        if (reachesEnd) {
+          reachedNewEof = Boolean(hunk.newNoNewline);
+          hasTrailingNewline = !reachedNewEof;
+        }
+      }
+    } else {
+      located = locateHunk(lines, hunk.oldLines, searchFrom, hunk.endOfFile);
+    }
     if (!located) {
       throw new PatchParseError(
         `Hunk ${hunkIndex + 1} failed for ${filePath}: expected context not found: "${formatHunkContext(hunk)}"`
       );
     }
     if (located.fuzzy !== "exact") fuzzyHunks += 1;
-    lines.splice(located.index, hunk.oldLines.length, ...hunk.newLines);
-    delta += hunk.newLines.length - hunk.oldLines.length;
+    lines = [
+      ...lines.slice(0, located.index),
+      ...hunk.newLines,
+      ...lines.slice(located.index + hunk.oldLines.length),
+    ];
     searchFrom = located.index + hunk.newLines.length;
     added += hunk.addedCount ?? 0;
     removed += hunk.removedCount ?? 0;

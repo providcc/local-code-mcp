@@ -11,7 +11,7 @@ import {
   shellInvocation,
   unregisterChildGroup,
 } from "../utils/shell.js";
-import { truncateMiddle, truncateOneLine } from "../utils/text.js";
+import { truncateMiddle } from "../utils/text.js";
 
 const MAX_RETAINED_TASKS = 64;
 
@@ -199,6 +199,7 @@ export class TaskManager {
       record.signal = signal ? String(signal) : null;
       record.endedAt = Date.now();
       this.notifyWaiters(record);
+      this.logger.info("command exited", { task: id, pid: record.pid, exitCode: code, signal });
     });
 
     if (options.timeoutMs && options.timeoutMs > 0) {
@@ -210,7 +211,7 @@ export class TaskManager {
       record.timeout.unref?.();
     }
 
-    this.logger.info("command started", { task: id, pid: record.pid, cwd, command: truncateOneLine(command) });
+    this.logger.info("command started", { task: id, pid: record.pid });
     return record;
   }
 

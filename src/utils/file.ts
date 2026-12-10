@@ -106,27 +106,37 @@ export function looksBinary(buffer: Buffer): boolean {
 }
 
 export function decodeText(buffer: Buffer): string {
-  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
-    return buffer.subarray(2).toString("utf16le");
+  return decodeEditableText(buffer).text;
+}
+
+/** Decode a text file and retain the encoding and BOM for subsequent edits. */
+export function decodeEditableText(buffer: Buffer): { text: string; encode: (text: string) => Buffer } {
+  let encoding: "utf-8" | "utf-16le" | "utf-16be" = "utf-8";
+  let bomLength = 0;
+  if (buffer[0] === 0xff && buffer[1] === 0xfe) {
+    encoding = "utf-16le";
+    bomLength = 2;
+  } else if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+    encoding = "utf-16be";
+    bomLength = 2;
+  } else if (buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+    bomLength = 3;
   }
-  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
-    const swapped = Buffer.from(buffer.subarray(2));
-    for (let i = 0; i + 1 < swapped.length; i += 2) {
-      const tmp = swapped[i]!;
-      swapped[i] = swapped[i + 1]!;
-      swapped[i + 1] = tmp;
-    }
-    return swapped.toString("utf16le");
-  }
-  const slice =
-    buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf
-      ? buffer.subarray(3)
-      : buffer;
+  let text: string;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(slice);
+    text = new TextDecoder(encoding, { fatal: true, ignoreBOM: true }).decode(buffer.subarray(bomLength));
   } catch {
-    throw new Error("File is not valid UTF-8 text.");
+    throw new Error(`File is not valid ${encoding.toUpperCase()} text.`);
   }
+  const bom = Buffer.from(buffer.subarray(0, bomLength));
+  return {
+    text,
+    encode(updated) {
+      const bytes = Buffer.from(updated, encoding === "utf-8" ? "utf8" : "utf16le");
+      if (encoding === "utf-16be") bytes.swap16();
+      return bom.length ? Buffer.concat([bom, bytes]) : bytes;
+    },
+  };
 }
 
 export function detectImage(

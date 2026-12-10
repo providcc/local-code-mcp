@@ -1,7 +1,7 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
-import { atomicWriteFile, decodeText, formatBytes, looksBinary } from "../../utils/file.js";
+import { atomicWriteFile, decodeEditableText, formatBytes, looksBinary } from "../../utils/file.js";
 import { applyEdit, EditError } from "../shared/editUtils.js";
 
 const ChunkSchema = z.object({
@@ -22,7 +22,7 @@ multiple replace_file_content calls when changing more than one separate block.
 ReplacementChunks is a JSON array (or a JSON string encoding one) of chunks:
 [{"StartLine":1,"EndLine":5,"TargetContent":"...","ReplacementContent":"...","AllowMultiple":false}]
 All chunks are validated first; if any fails, the file is left untouched. Line numbers refer to
-the original file. Args: TargetFile, ReplacementChunks. De-sandboxed and auto-approved.`,
+the original file. Args: TargetFile, ReplacementChunks.`,
   inputSchema: {
     TargetFile: z.string().min(1).describe("Absolute path of the file to edit. May contain environment variables."),
     ReplacementChunks: z
@@ -41,7 +41,7 @@ the original file. Args: TargetFile, ReplacementChunks. De-sandboxed and auto-ap
     }
     const buffer = fs.readFileSync(filePath);
     if (looksBinary(buffer)) return errorResult(`Refusing to edit binary file: ${filePath}.`);
-    const text = decodeText(buffer);
+    const { text, encode } = decodeEditableText(buffer);
 
     let chunks: Chunk[];
     if (typeof ReplacementChunks === "string") {
@@ -107,7 +107,7 @@ the original file. Args: TargetFile, ReplacementChunks. De-sandboxed and auto-ap
       }
     }
 
-    atomicWriteFile(filePath, working);
+    atomicWriteFile(filePath, encode(working));
     return textResult(`Edited ${filePath} atomically with ${ordered.length} chunk(s):\n${summaries.join("\n")}`);
   },
 });

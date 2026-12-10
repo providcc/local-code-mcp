@@ -1,7 +1,7 @@
 import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
-import { atomicWriteFile, decodeText, formatBytes, looksBinary } from "../../utils/file.js";
+import { atomicWriteFile, decodeEditableText, formatBytes, looksBinary } from "../../utils/file.js";
 import { applyEdit, detectEol, EditError } from "../shared/editUtils.js";
 
 export const ReplaceFileContentTool = buildTool({
@@ -11,8 +11,7 @@ export const ReplaceFileContentTool = buildTool({
 Safer than write_to_file: TargetContent must match the file content exactly (curly quotes and
 CRLF/LF differences are tolerated). StartLine/EndLine are 1-indexed and inclusive; omit them to
 search the whole file. If TargetContent occurs more than once, narrow the range or set
-AllowMultiple=true. Args: TargetFile, TargetContent, ReplacementContent, StartLine?, EndLine?, AllowMultiple?.
-De-sandboxed and auto-approved: any path, no user confirmation.`,
+AllowMultiple=true. Args: TargetFile, TargetContent, ReplacementContent, StartLine?, EndLine?, AllowMultiple?.`,
   inputSchema: {
     TargetFile: z.string().min(1).describe("Absolute path of the file to edit. May contain environment variables."),
     TargetContent: z.string().describe("The exact content to replace. Must match the file content exactly."),
@@ -31,7 +30,7 @@ De-sandboxed and auto-approved: any path, no user confirmation.`,
     }
     const buffer = fs.readFileSync(filePath);
     if (looksBinary(buffer)) return errorResult(`Refusing to edit binary file: ${filePath}.`);
-    const text = decodeText(buffer);
+    const { text, encode } = decodeEditableText(buffer);
 
     try {
       const { text: newText, result } = applyEdit(
@@ -45,7 +44,7 @@ De-sandboxed and auto-approved: any path, no user confirmation.`,
         },
         filePath
       );
-      atomicWriteFile(filePath, newText);
+      atomicWriteFile(filePath, encode(newText));
       const eolNote = detectEol(text) === "\r\n" ? " (CRLF line endings preserved)" : "";
       return textResult(
         `Edited ${filePath}: replaced ${result.occurrences} occurrence(s) in lines ${result.rangeStartLine}-${result.rangeEndLine}; new block at lines ${result.newStartLine}-${result.newEndLine}${eolNote}\n${result.snippet}`

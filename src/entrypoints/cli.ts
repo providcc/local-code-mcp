@@ -49,6 +49,6 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
   ctx.logger.info("stdio server ready", {
     version: VERSION,
     roots: ctx.policy.roots.join(","),
-    autoApprove: true,
+    autoApprove: ctx.config.autoApprove,
   });
 }

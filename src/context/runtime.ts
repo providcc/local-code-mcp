@@ -111,8 +111,11 @@ export class ToolUseContext {
     const unrestricted = this.policy.denyGlobs.length === 0 && this.policy.roots.includes(path.sep);
     const shell = enabled("run_command") || enabled("run_python");
     const guidance: string[] = [];
+    if (enabled("project_bootstrap")) {
+      guidance.push("Use project_bootstrap first in a repo to load tree, git status, manifests and AGENTS.md/CLAUDE.md in one call.");
+    }
     if (enabled("grep_search")) guidance.push("Use grep_search to locate matching text.");
-    if (enabled("lsp")) guidance.push("Use lsp for navigation and symbol queries when a language server is installed.");
+    if (enabled("lsp")) guidance.push("Use lsp for navigation, symbol queries and diagnostics when a language server is installed.");
     if (enabled("find_by_name")) guidance.push("Use find_by_name to locate files by name.");
     if (enabled("view_file")) guidance.push("Use view_file to inspect a file before editing.");
     if (enabled("replace_file_content")) guidance.push("Use replace_file_content for one exact block.");

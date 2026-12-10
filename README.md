@@ -145,15 +145,16 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 
 | Tool | What it does |
 | --- | --- |
+| `project_bootstrap` | Collect repo context in one call: shallow tree, Git branch/status/recent commits, manifest summaries (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) and `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`/`README.md`. |
 | `list_dir` | List a directory (files, dirs, symlinks, sizes), with `Offset`/`MaxEntries` paging. |
 | `view_file` | Read a text file with line numbers, or attach an image (PNG/JPEG/GIF/WebP). `StartLine`/`EndLine` windows; PDFs get a text-extraction hint. |
-| `write_to_file` | Create a file (parents auto-created) or overwrite with `Overwrite: true`. |
-| `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF, look-alike quotes/dashes/spaces and trailing whitespace, and suggests nearby lines on a miss. |
-| `multi_replace_file_content` | Several non-contiguous edits in one atomic write; all chunks validated first. |
-| `apply_patch` | Multi-file Codex or unified/git text patch with validation, optional dry run, fuzzy context and rollback after a commit error. |
+| `write_to_file` | Create a file (parents auto-created) or overwrite with `Overwrite: true`; appends inline LSP diagnostics when a server session is active. |
+| `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF, look-alike quotes/dashes/spaces and trailing whitespace, suggests nearby lines on a miss, and appends inline LSP diagnostics when active. |
+| `multi_replace_file_content` | Several non-contiguous edits in one atomic write; all chunks validated first, with inline LSP diagnostics when active. |
+| `apply_patch` | Multi-file Codex or unified/git text patch with validation, optional dry run, fuzzy context, rollback after a commit error, and inline LSP diagnostics when active. |
 | `find_by_name` | Glob search for files/directories (newest first), with depth, type and result limits. |
 | `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs, optional hidden files and a bounded output. |
-| `lsp` | Query a project's language server for editor navigation and symbol information. |
+| `lsp` | Query a project's language server for editor navigation, symbol information and file diagnostics. |
 | `run_command` | Native shell command with backgrounding, `command_id`, timeout, env, stdin and optional PTY (`Tty`); overflowing output is kept in a full log. |
 | `command_status` | Wait (up to 45 s) and read **new** output of a background command. |
 | `send_command_input` | Write stdin to a running command or terminate its process group. |
@@ -175,6 +176,7 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `client:command_status` | `command_status` |
 | `client:send_command_input` | `send_command_input` |
 | `client:run_python` | `run_python` |
+| - | `project_bootstrap` |
 | - | `web_fetch` |
 | - | `lsp` |
 
@@ -236,6 +238,9 @@ With this repository set as `--root`, this finds the definition of `runCli`.
 Use `Line` and `Character` for `goToDefinition`, `findReferences`, `hover`,
 `goToImplementation`, `prepareCallHierarchy`, `incomingCalls` and `outgoingCalls`.
 `documentSymbol` lists symbols in the file. `workspaceSymbol` accepts an optional `Query`.
+`diagnostics` returns published diagnostics for `FilePath` (and once a workspace's language server
+is active, `write_to_file`, `replace_file_content`, `multi_replace_file_content` and `apply_patch`
+also append inline error/warning diagnostics automatically).
 Each language server determines which operations it supports. `MaxResults` defaults to 50.
 
 Set `LOCAL_CODE_MCP_LSP_SERVERS` to a JSON object keyed by server ID to add or override a

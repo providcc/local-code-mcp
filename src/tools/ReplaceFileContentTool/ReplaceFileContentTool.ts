@@ -3,6 +3,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import { atomicWriteFile, decodeEditableText, formatBytes, looksBinary } from "../../utils/file.js";
 import { applyEdit, detectEol, EditError } from "../shared/editUtils.js";
+import { collectActiveEditDiagnostics } from "../shared/editDiagnostics.js";
 
 export const ReplaceFileContentTool = buildTool({
   name: "replace_file_content",
@@ -47,8 +48,9 @@ rejected. Args: TargetFile, TargetContent, ReplacementContent, StartLine?, EndLi
       );
       atomicWriteFile(filePath, encode(newText));
       const eolNote = detectEol(text) === "\r\n" ? " (CRLF line endings preserved)" : "";
+      const diagNote = await collectActiveEditDiagnostics([filePath], ctx);
       return textResult(
-        `Edited ${filePath}: replaced ${result.occurrences} occurrence(s) in lines ${result.rangeStartLine}-${result.rangeEndLine}; new block at lines ${result.newStartLine}-${result.newEndLine}${eolNote}\n${result.snippet}`
+        `Edited ${filePath}: replaced ${result.occurrences} occurrence(s) in lines ${result.rangeStartLine}-${result.rangeEndLine}; new block at lines ${result.newStartLine}-${result.newEndLine}${eolNote}\n${result.snippet}${diagNote}`
       );
     } catch (err) {
       if (err instanceof EditError) return errorResult(err.message);

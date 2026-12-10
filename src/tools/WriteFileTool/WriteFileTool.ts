@@ -2,6 +2,7 @@ import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
 import { atomicWriteFile, countLines, formatBytes } from "../../utils/file.js";
+import { collectActiveEditDiagnostics } from "../shared/editDiagnostics.js";
 
 export const WriteFileTool = buildTool({
   name: "write_to_file",
@@ -36,6 +37,7 @@ replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?.
     atomicWriteFile(filePath, Content);
     const bytes = Buffer.byteLength(Content, "utf8");
     const action = exists ? "overwrote" : "created";
-    return textResult(`${action} ${filePath} (${formatBytes(bytes)}, ${countLines(Content)} lines)`);
+    const diagNote = await collectActiveEditDiagnostics([filePath], ctx);
+    return textResult(`${action} ${filePath} (${formatBytes(bytes)}, ${countLines(Content)} lines)${diagNote}`);
   },
 });

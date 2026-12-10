@@ -222,7 +222,7 @@ test("unit: config defaults are permissive", () => {
   assert.equal(parseConfig(["--auto-approve=false"], { LOCAL_CODE_MCP_AUTO_APPROVE: "true" }).autoApprove, false);
   assert.deepEqual(config.denyGlobs, []);
   assert.equal(config.disabledTools.size, 0);
-  assert.equal(ALL_TOOLS.length, 14);
+  assert.equal(ALL_TOOLS.length, 15);
   assert.ok(config.lspServers.some(({ id }) => id === "typescript"));
 
   const strict = parseConfig(["--read-only", "--no-shell", "--no-network", "--deny", "**/.ssh/**"], {});

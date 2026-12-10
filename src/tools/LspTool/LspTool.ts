@@ -6,13 +6,16 @@ import { buildTool, textResult } from "../../Tool.js";
 import { resolveLspTarget } from "../../lsp/servers.js";
 import { decodeText, formatBytes, looksBinary } from "../../utils/file.js";
 import { buildChildEnv } from "../../utils/shell.js";
+import { clipLines } from "../../utils/text.js";
+import { formatDiagnosticLine } from "../shared/editDiagnostics.js";
 import { formatHover, formatLspResults, lspResults, visibleCallItem } from "./results.js";
 
 const operations = ["goToDefinition", "findReferences", "hover", "documentSymbol", "workspaceSymbol",
-  "goToImplementation", "prepareCallHierarchy", "incomingCalls", "outgoingCalls"] as const;
+  "goToImplementation", "prepareCallHierarchy", "incomingCalls", "outgoingCalls", "diagnostics"] as const;
 type Operation = typeof operations[number];
+type StandardOperation = Exclude<Operation, "diagnostics">;
 
-const methods: Record<Operation, [string, keyof ServerCapabilities]> = {
+const methods: Record<StandardOperation, [string, keyof ServerCapabilities]> = {
   goToDefinition: ["textDocument/definition", "definitionProvider"],
   findReferences: ["textDocument/references", "referencesProvider"],
   hover: ["textDocument/hover", "hoverProvider"],
@@ -25,7 +28,7 @@ const methods: Record<Operation, [string, keyof ServerCapabilities]> = {
 };
 
 function needsPosition(operation: Operation): boolean {
-  return operation !== "documentSymbol" && operation !== "workspaceSymbol";
+  return operation !== "documentSymbol" && operation !== "workspaceSymbol" && operation !== "diagnostics";
 }
 
 function readDocument(file: string, limit: number): string {
@@ -41,9 +44,9 @@ export const LspTool = buildTool({
   name: "lsp",
   title: "Language server",
   description: `Queries an installed language server for definitions, references, hover information, symbols,
-implementations and call hierarchy. Reuses the server for the detected project. FilePath selects a language and
-workspace. Line and Character are 1-based, with Character measured in UTF-16 code units, as in the editor.
-Provide both for position-based operations. Use Query to filter workspaceSymbol.
+implementations, call hierarchy and diagnostics. Reuses the server for the detected project. FilePath selects a
+language and workspace. Line and Character are 1-based, with Character measured in UTF-16 code units, as in the
+editor. Provide both for position-based operations. Use Query to filter workspaceSymbol.
 Args: Operation, FilePath, Line?, Character?, Query?, WorkspaceRoot?, MaxResults?.`,
   inputSchema: {
     Operation: z.enum(operations).describe("The language server operation."),
@@ -71,6 +74,22 @@ Args: Operation, FilePath, Line?, Character?, Query?, WorkspaceRoot?, MaxResults
     const target = resolveLspTarget(file, root, ctx.config.lspServers, ctx.policy, buildChildEnv());
     const uri = pathToFileURL(file).href;
     const textDocument = { uri };
+
+    if (Operation === "diagnostics") {
+      const text = readDocument(file, ctx.config.maxReadBytes);
+      const diagnostics = (await ctx.lsp.collectDiagnostics(target, uri, text, { waitMs: 2500 })) ?? [];
+      const header = `diagnostics via ${target.server.id}`;
+      if (diagnostics.length === 0) return textResult(`${header}\nNo diagnostics.`);
+      const limit = MaxResults ?? 50;
+      const formatted = diagnostics.slice(0, limit).map((diag) => formatDiagnosticLine(file, diag));
+      if (diagnostics.length > limit) {
+        formatted.push(`... ${diagnostics.length - limit} more diagnostic(s)`);
+      }
+      const footer = "\n... [diagnostics truncated to output budget]";
+      const budget = Math.max(200, ctx.config.maxOutputChars - header.length - footer.length - 1);
+      const clipped = clipLines(formatted.join("\n"), budget);
+      return textResult(`${header}\n${clipped.text}${clipped.truncated ? footer : ""}`);
+    }
 
     return await ctx.lsp.run(target, async (client, deadline) => {
       const [method, capability] = methods[Operation];

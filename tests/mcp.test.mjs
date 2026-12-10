@@ -131,7 +131,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
     assert.match(init.instructions, /status "background"/);
 
     const tools = await server.listTools();
-    assert.equal(tools.length, 14);
+    assert.equal(tools.length, 15);
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
@@ -142,6 +142,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
         "list_dir",
         "lsp",
         "multi_replace_file_content",
+        "project_bootstrap",
         "replace_file_content",
         "run_command",
         "run_python",
@@ -169,7 +170,7 @@ test("mcp: initialize and advertise actual tool effects by default", async () =>
     assert.equal(status.name, "local-code-mcp");
     assert.equal(status.autoApprove, false);
     assert.deepEqual(status.roots, ["/"]);
-    assert.equal(status.tools.length, 14);
+    assert.equal(status.tools.length, 15);
     assert.ok(status.loginShellEnv && typeof status.loginShellEnv.attempted === "boolean");
     assert.deepEqual(server.stdoutPollution, []);
   } finally {
@@ -925,5 +926,147 @@ test("mcp: list_dir enforces maxOutputChars budget and advances NextOffset", asy
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: project_bootstrap returns tree, git status, manifest and AGENTS.md in one call", async () => {
+  const dir = makeTempDir();
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "node_modules", "ignored-pkg"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "src", "app.ts"), "export const x = 1;\n");
+  fs.writeFileSync(path.join(dir, "node_modules", "ignored-pkg", "index.js"), "");
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "demo-app", version: "0.1.0", scripts: { test: "node --test", build: "tsc" } })
+  );
+  fs.writeFileSync(path.join(dir, ".gitignore"), "node_modules/\n");
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "# Agent Rules\nAlways run npm test before finishing.\n");
+  spawnSync("git", ["init"], { cwd: dir });
+  spawnSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  spawnSync("git", ["config", "user.name", "Test User"], { cwd: dir });
+  spawnSync("git", ["add", ".gitignore", "package.json", "AGENTS.md"], { cwd: dir });
+  spawnSync("git", ["commit", "-m", "chore: initial commit"], { cwd: dir });
+
+  const server = startServer({ args: ["--root", dir, "--no-login-shell-env"] });
+  try {
+    await server.initialize();
+    const res = await server.callTool("project_bootstrap", { DirectoryPath: dir });
+    assert.equal(res.isError, undefined, textOf(res));
+    const out = textOf(res);
+    assert.match(out, /## Git/);
+    assert.match(out, /chore: initial commit/);
+    assert.match(out, /## Tree/);
+    assert.match(out, /src\//);
+    assert.match(out, /app\.ts/);
+    assert.doesNotMatch(out, /node_modules/);
+    assert.match(out, /## Manifests/);
+    assert.match(out, /demo-app@0\.1\.0/);
+    assert.match(out, /test: node --test/);
+    assert.match(out, /## Instructions/);
+    assert.match(out, /Always run npm test before finishing\./);
+  } finally {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: lsp diagnostics and inline edit diagnostics report errors from active sessions", async () => {
+  const dir = makeTempDir();
+  const workspace = path.join(dir, "proj");
+  const trace = path.join(dir, "lsp-diag-events.jsonl");
+  fs.mkdirSync(path.join(workspace, "src"), { recursive: true });
+  fs.writeFileSync(path.join(workspace, "fixture.project"), "");
+  const filePath = path.join(workspace, "src", "app.fixture");
+  fs.writeFileSync(filePath, "const ok = 1;\n");
+  const fixture = JSON.stringify({
+    fixture: {
+      command: [process.execPath, path.join(__dirname, "fixtures", "lsp-server.mjs")],
+      extensions: [".fixture"],
+      rootMarkers: ["fixture.project"],
+      languageId: "fixture",
+      initialization: { trace, sharedUri: pathToFileURL(filePath).href, deniedUri: "", outsideUri: "" },
+    },
+  });
+
+  const server = startServer({
+    args: ["--root", dir, "--no-login-shell-env"],
+    env: { LOCAL_CODE_MCP_LSP_SERVERS: fixture },
+  });
+  try {
+    await server.initialize();
+    const clean = await server.callTool("lsp", { Operation: "diagnostics", FilePath: filePath });
+    assert.equal(clean.isError, undefined, textOf(clean));
+    assert.match(textOf(clean), /No diagnostics\./);
+
+    const edited = await server.callTool("replace_file_content", {
+      TargetFile: filePath,
+      TargetContent: "const ok = 1;",
+      ReplacementContent: "const bad = DIAG_ERROR;",
+    });
+    assert.equal(edited.isError, undefined, textOf(edited));
+    assert.match(textOf(edited), /LSP diagnostics \(1\):/);
+    assert.match(textOf(edited), /Fixture diagnostic error/);
+
+    const explicit = await server.callTool("lsp", { Operation: "diagnostics", FilePath: filePath });
+    assert.equal(explicit.isError, undefined, textOf(explicit));
+    assert.match(textOf(explicit), /\[error\] Fixture diagnostic error \(fixture-lsp E001\)/);
+
+    const staleSafe = await server.callTool("replace_file_content", {
+      TargetFile: filePath,
+      TargetContent: "const bad = DIAG_ERROR;",
+      ReplacementContent: "const ok2 = 2; // STALE_VERSION_FIRST",
+    });
+    assert.equal(staleSafe.isError, undefined, textOf(staleSafe));
+    assert.doesNotMatch(textOf(staleSafe), /Stale diagnostic/);
+    assert.doesNotMatch(textOf(staleSafe), /LSP diagnostics/);
+
+    const written = await server.callTool("write_to_file", {
+      TargetFile: filePath,
+      Content: Array.from({ length: 17 }, (_, i) => `const e${i} = DIAG_ERROR;`).join("\n") + "\n",
+      Overwrite: true,
+    });
+    assert.equal(written.isError, undefined, textOf(written));
+    assert.match(textOf(written), /LSP diagnostics \(17\):/);
+    assert.match(textOf(written), /2 more diagnostic\(s\)/);
+  } finally {
+    if (server.child.exitCode === null && server.child.signalCode === null) await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: project_bootstrap blocks symlink escapes, hides denied git status entries, and parses large package.json", async () => {
+  const outer = makeTempDir();
+  const repo = path.join(outer, "repo");
+  fs.mkdirSync(repo, { recursive: true });
+  const secretPath = path.join(outer, "outside-secret.txt");
+  fs.writeFileSync(secretPath, "TOP_SECRET_OUTSIDE_ROOT\n");
+  fs.symlinkSync(secretPath, path.join(repo, "AGENTS.md"));
+  fs.writeFileSync(path.join(repo, ".env"), "API_KEY=secret\n");
+  fs.writeFileSync(
+    path.join(repo, "package.json"),
+    JSON.stringify({
+      name: "large-pkg",
+      version: "2.0.0",
+      scripts: { test: "node --test" },
+      description: "x".repeat(70_000),
+    })
+  );
+  spawnSync("git", ["init"], { cwd: repo });
+
+  const server = startServer({
+    args: ["--root", repo, "--deny", "**/.env", "--no-login-shell-env"],
+  });
+  try {
+    await server.initialize();
+    const res = await server.callTool("project_bootstrap", { DirectoryPath: repo });
+    assert.equal(res.isError, undefined, textOf(res));
+    const out = textOf(res);
+    assert.doesNotMatch(out, /TOP_SECRET_OUTSIDE_ROOT/);
+    assert.doesNotMatch(out, /\.env/);
+    assert.match(out, /large-pkg@2\.0\.0/);
+    assert.match(out, /test: node --test/);
+  } finally {
+    await server.close();
+    fs.rmSync(outer, { recursive: true, force: true });
   }
 });

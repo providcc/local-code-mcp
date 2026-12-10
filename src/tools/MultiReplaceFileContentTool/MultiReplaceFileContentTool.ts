@@ -3,6 +3,7 @@ import { z } from "zod";
 import fs from "node:fs";
 import { atomicWriteFile, decodeEditableText, formatBytes, looksBinary } from "../../utils/file.js";
 import { applyEdit, EditError } from "../shared/editUtils.js";
+import { collectActiveEditDiagnostics } from "../shared/editDiagnostics.js";
 
 const ChunkSchema = z.object({
   StartLine: z.number().int().min(1),
@@ -110,6 +111,7 @@ Args: TargetFile, ReplacementChunks.`,
     }
 
     atomicWriteFile(filePath, encode(working));
-    return textResult(`Edited ${filePath} atomically with ${ordered.length} chunk(s):\n${summaries.join("\n")}`);
+    const diagNote = await collectActiveEditDiagnostics([filePath], ctx);
+    return textResult(`Edited ${filePath} atomically with ${ordered.length} chunk(s):\n${summaries.join("\n")}${diagNote}`);
   },
 });

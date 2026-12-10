@@ -28,10 +28,48 @@ connection.onRequest("initialize", (params) => {
     },
   };
 });
+const publishDiagnostics = (uri, text, version) => {
+  const diagnostics = [];
+  const lines = text.split(/\r\n|\n|\r/);
+  for (let i = 0; i < lines.length; i++) {
+    const col = lines[i].indexOf("DIAG_ERROR");
+    if (col !== -1) {
+      diagnostics.push({
+        range: { start: { line: i, character: col }, end: { line: i, character: col + 10 } },
+        severity: 1,
+        source: "fixture-lsp",
+        code: "E001",
+        message: "Fixture diagnostic error",
+      });
+    }
+  }
+  if (text.includes("STALE_VERSION_FIRST") && version > 1) {
+    connection.sendNotification("textDocument/publishDiagnostics", {
+      uri,
+      version: version - 1,
+      diagnostics: [
+        {
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 5 } },
+          severity: 1,
+          source: "fixture-lsp",
+          code: "STALE",
+          message: "Stale diagnostic from previous version",
+        },
+      ],
+    });
+    setTimeout(() => {
+      connection.sendNotification("textDocument/publishDiagnostics", { uri, version, diagnostics });
+    }, 20);
+    return;
+  }
+  connection.sendNotification("textDocument/publishDiagnostics", { uri, version, diagnostics });
+};
+
 connection.onNotification("textDocument/didOpen", ({ textDocument }) => {
   assert.ok(!documents.has(textDocument.uri));
   documents.set(textDocument.uri, textDocument);
   trace("open");
+  publishDiagnostics(textDocument.uri, textDocument.text, textDocument.version);
 });
 connection.onNotification("textDocument/didChange", ({ textDocument, contentChanges }) => {
   const previous = documents.get(textDocument.uri);
@@ -43,6 +81,7 @@ connection.onNotification("textDocument/didChange", ({ textDocument, contentChan
   });
   documents.set(textDocument.uri, { ...textDocument, text: contentChanges[0].text });
   trace("change");
+  publishDiagnostics(textDocument.uri, contentChanges[0].text, textDocument.version);
 });
 connection.onNotification("textDocument/didClose", ({ textDocument }) => {
   documents.delete(textDocument.uri);

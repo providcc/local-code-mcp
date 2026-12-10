@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `project_bootstrap` tool: collects shallow directory tree, Git branch/status/recent commits,
+  manifest summaries (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`), and project
+  instructions (`AGENTS.md`/`CLAUDE.md`/`GEMINI.md`/`.cursorrules` or `README.md`) in one call,
+  while respecting root/symlink and `--deny` policies.
+- `lsp` `diagnostics` operation and automatic inline LSP diagnostics on `write_to_file`,
+  `replace_file_content`, `multi_replace_file_content`, and `apply_patch` when a workspace
+  language server session is already active.
+
 ### Changed
 
 - Pushing a `v*` tag now publishes to npm and creates or updates the GitHub Release from the

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { countLines, decodeEditableText, formatBytes, looksBinary } from "../../utils/file.js";
 import { commitChanges, planDirectories, type FileChange } from "./commit.js";
 import { applyHunksToText, parsePatch, PatchParseError } from "./patch.js";
+import { collectActiveEditDiagnostics } from "../shared/editDiagnostics.js";
 
 export const ApplyPatchTool = buildTool({
   name: "apply_patch",
@@ -88,7 +89,9 @@ then tolerate edge whitespace and look-alike quotes, dashes and spaces. Args: Pa
       const header = DryRun
         ? `Dry run: patch is valid for ${changes.length} file(s); nothing was written.`
         : `Applied patch to ${changes.length} file(s).`;
-      return textResult([header, ...summary].join("\n"));
+      const writtenFiles = DryRun ? [] : files.filter((f) => f.after !== undefined).map((f) => f.path);
+      const diagNote = writtenFiles.length > 0 ? await collectActiveEditDiagnostics(writtenFiles, ctx) : "";
+      return textResult([header, ...summary].join("\n") + diagNote);
     } catch (err) {
       if (err instanceof PatchParseError) return errorResult(`Patch validation failed: ${err.message}\nNo changes were written.`);
       throw err;

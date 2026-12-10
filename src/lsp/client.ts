@@ -14,9 +14,11 @@ import {
   InitializeRequest,
   InitializedNotification,
   PositionEncodingKind,
+  PublishDiagnosticsNotification,
   TextDocumentSyncKind,
   WorkDoneProgressCreateRequest,
   WorkspaceFoldersRequest,
+  type Diagnostic,
   type Position,
   type ProtocolConnection,
   type ServerCapabilities,
@@ -28,6 +30,7 @@ import type { LspTarget } from "./servers.js";
 export const LSP_STARTUP_MS = 15_000;
 export const LSP_REQUEST_MS = 15_000;
 const MAX_DOCUMENTS = 24;
+const MAX_DIAGNOSTIC_URIS = 128;
 
 interface OpenDocument {
   digest: string;
@@ -56,6 +59,9 @@ export class LspClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly connection: ProtocolConnection;
   private readonly documents = new Map<string, OpenDocument>();
+  private readonly diagnostics = new Map<string, { items: Diagnostic[]; seq: number; version?: number }>();
+  private readonly diagnosticWaiters = new Map<string, Array<() => void>>();
+  private diagnosticsSeq = 0;
   private readonly exited: Promise<void>;
   private readonly workspace;
   private failure?: string;
@@ -88,6 +94,23 @@ export class LspClient {
       applied: false,
       failureReason: "The lsp tool only supports navigation and inspection.",
     }));
+    this.connection.onNotification(PublishDiagnosticsNotification.type, ({ uri, version, diagnostics }) => {
+      const openDoc = this.documents.get(uri);
+      if (version !== undefined && openDoc !== undefined && version < openDoc.version) return;
+      this.diagnosticsSeq += 1;
+      if (this.diagnostics.has(uri)) {
+        this.diagnostics.delete(uri);
+      } else if (this.diagnostics.size >= MAX_DIAGNOSTIC_URIS) {
+        const oldest = this.diagnostics.keys().next().value;
+        if (oldest !== undefined) this.diagnostics.delete(oldest);
+      }
+      this.diagnostics.set(uri, { items: diagnostics, seq: this.diagnosticsSeq, version });
+      const waiters = this.diagnosticWaiters.get(uri);
+      if (waiters) {
+        this.diagnosticWaiters.delete(uri);
+        for (const resolve of waiters) resolve();
+      }
+    });
     this.connection.listen();
   }
 
@@ -99,6 +122,10 @@ export class LspClient {
     if (this.closed) return;
     this.closed = true;
     this.failure = reason;
+    for (const waiters of this.diagnosticWaiters.values()) {
+      for (const resolve of waiters) resolve();
+    }
+    this.diagnosticWaiters.clear();
     this.connection.dispose();
   }
 
@@ -121,6 +148,7 @@ export class LspClient {
               implementation: { linkSupport: true },
               documentSymbol: { hierarchicalDocumentSymbolSupport: true },
               hover: { contentFormat: ["markdown", "plaintext"] },
+              publishDiagnostics: {},
             },
           },
         },
@@ -170,14 +198,16 @@ export class LspClient {
     }
   }
 
-  async syncDocument(uri: string, languageId: string, text: string, end: Position): Promise<void> {
+  async syncDocument(uri: string, languageId: string, text: string, end: Position): Promise<boolean> {
     const sync = this.capabilities?.textDocumentSync;
-    if (!sync || (typeof sync === "object" && (sync.openClose === false || (!sync.openClose && !sync.change)))) return;
+    if (!sync || (typeof sync === "object" && (sync.openClose === false || (!sync.openClose && !sync.change)))) return false;
     const change = typeof sync === "number" ? sync : sync.change;
     const digest = createHash("sha256").update(text).digest("hex");
     const previous = this.documents.get(uri);
     let next = previous;
+    let changed = false;
     if (previous?.digest !== digest) {
+      changed = true;
       if (!previous || !change) {
         if (previous) await this.closeDocument(uri);
         if (this.documents.size >= MAX_DOCUMENTS) {
@@ -199,11 +229,42 @@ export class LspClient {
     }
     this.documents.delete(uri);
     if (next) this.documents.set(uri, next);
+    return changed;
+  }
+
+  getDiagnosticsSeq(): number {
+    return this.diagnosticsSeq;
+  }
+
+  async waitForDiagnostics(uri: string, afterSeq: number, timeoutMs: number): Promise<Diagnostic[]> {
+    const current = this.diagnostics.get(uri);
+    if (current && current.seq > afterSeq) return current.items;
+    if (this.closed || timeoutMs <= 0) return current?.items ?? [];
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        const list = this.diagnosticWaiters.get(uri);
+        if (list) {
+          const idx = list.indexOf(done);
+          if (idx >= 0) list.splice(idx, 1);
+          if (list.length === 0) this.diagnosticWaiters.delete(uri);
+        }
+        resolve();
+      }, timeoutMs);
+      const done = (): void => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const list = this.diagnosticWaiters.get(uri);
+      if (list) list.push(done);
+      else this.diagnosticWaiters.set(uri, [done]);
+    });
+    return this.diagnostics.get(uri)?.items ?? [];
   }
 
   private async closeDocument(uri: string): Promise<void> {
     await this.connection.sendNotification(DidCloseTextDocumentNotification.type, { textDocument: { uri } });
     this.documents.delete(uri);
+    this.diagnostics.delete(uri);
   }
 
   stop(): Promise<void> {

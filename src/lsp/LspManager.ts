@@ -1,3 +1,4 @@
+import type { Diagnostic } from "vscode-languageserver-protocol";
 import { LspClient, LspTimeout, LSP_REQUEST_MS, LSP_STARTUP_MS } from "./client.js";
 import type { LspTarget } from "./servers.js";
 
@@ -26,6 +27,29 @@ export class LspManager {
   private readonly sessions = new Map<string, Session>();
   private readonly retiring = new Set<Promise<void>>();
   private closing = false;
+
+  hasActiveSession(target: LspTarget): boolean {
+    const key = JSON.stringify([target.server.id, target.root]);
+    const session = this.sessions.get(key);
+    return Boolean(session && session.client.usable);
+  }
+
+  async collectDiagnostics(
+    target: LspTarget,
+    uri: string,
+    text: string,
+    opts: { onlyIfActive?: boolean; waitMs?: number } = {}
+  ): Promise<Diagnostic[] | undefined> {
+    if (opts.onlyIfActive && !this.hasActiveSession(target)) return undefined;
+    const waitMs = opts.waitMs ?? 1200;
+    return await this.run(target, async (client) => {
+      const lines = text.split(/\r\n|\n|\r/);
+      const end = { line: lines.length - 1, character: lines.at(-1)!.length };
+      const beforeSeq = client.getDiagnosticsSeq();
+      const changed = await client.syncDocument(uri, target.languageId, text, end);
+      return await client.waitForDiagnostics(uri, changed ? beforeSeq : 0, waitMs);
+    });
+  }
 
   async run<T>(target: LspTarget, operation: (client: LspClient, deadline: number) => Promise<T>): Promise<T> {
     if (this.closing) throw new Error("Language servers are shutting down.");

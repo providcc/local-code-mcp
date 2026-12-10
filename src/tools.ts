@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolUseContext } from "./context/runtime.js";
 import type { ToolName } from "./context/config.js";
 import { errorResult, type ToolDef, type ToolShape } from "./Tool.js";
+import { ProjectBootstrapTool } from "./tools/ProjectBootstrapTool/ProjectBootstrapTool.js";
 import { ListDirTool } from "./tools/ListDirTool/ListDirTool.js";
 import { ViewFileTool } from "./tools/ViewFileTool/ViewFileTool.js";
 import { WriteFileTool } from "./tools/WriteFileTool/WriteFileTool.js";
@@ -19,6 +20,7 @@ import { WebFetchTool } from "./tools/WebFetchTool/WebFetchTool.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const ALL_TOOL_DEFS: ReadonlyArray<ToolDef<any>> = [
+  ProjectBootstrapTool,
   ListDirTool,
   ViewFileTool,
   WriteFileTool,

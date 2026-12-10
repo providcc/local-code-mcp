@@ -7,6 +7,7 @@ import { isLogLevel, type LogFormat, type LogLevel } from "../utils/logger.js";
 import { realHomeDir } from "../utils/shell.js";
 
 export const ALL_TOOLS = [
+  "project_bootstrap",
   "list_dir",
   "view_file",
   "write_to_file",

@@ -52,14 +52,14 @@ Requires Node.js >= 20.
 
 ### Gemini App (Task mode)
 
-Open **连接到 MCP 服务器 → 本地 MCP** and fill in:
+Open **Connect to MCP server → Local MCP** and fill in:
 
-| 字段 | 值 |
+| Field | Value |
 | --- | --- |
-| **名称** | `local-code-mcp` |
-| **说明** | `De-sandboxed coding tools: full file access, shell, background tasks, Python, web fetch` |
-| **命令** | `npx -y local-code-mcp@latest` |
-| **授予完整文件访问权限** | ✅ checked |
+| **Name** | `local-code-mcp` |
+| **Description** | `De-sandboxed coding tools: full file access, shell, background tasks, Python, web fetch` |
+| **Command** | `npx -y local-code-mcp@latest` |
+| **Allow full file access** | ✅ checked |
 
 Then use it in **Task mode**, or mention it with `@` in a chat. If the app cannot find `npx`,
 use its absolute path (for example `/opt/homebrew/bin/npx -y local-code-mcp@latest` - run

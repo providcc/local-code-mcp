@@ -11,7 +11,7 @@ import {
   shellInvocation,
   unregisterChildGroup,
 } from "../utils/shell.js";
-import { truncateOneLine } from "../utils/text.js";
+import { truncateMiddle, truncateOneLine } from "../utils/text.js";
 
 const MAX_RETAINED_TASKS = 64;
 
@@ -22,7 +22,6 @@ interface TaskRecord {
   pid: number;
   command: string;
   cwd: string;
-  description?: string;
   status: TaskStatus;
   exitCode: number | null;
   signal: string | null;
@@ -59,7 +58,6 @@ export interface TaskReadResult {
 
 export interface StartOptions {
   cwd?: string;
-  description?: string;
   env?: Record<string, string>;
   timeoutMs?: number;
 }
@@ -124,7 +122,7 @@ export class TaskManager {
   start(command: string, options: StartOptions = {}): TaskRecord {
     if (this.runningCount() >= this.config.maxTasks) {
       throw new Error(
-        `Maximum concurrent background tasks reached (${this.config.maxTasks}). Stop one with manage_task action="cancel" first.`
+        `Maximum concurrent background tasks reached (${this.config.maxTasks}). Stop one with send_command_input Terminate=true first.`
       );
     }
     this.pruneFinished();
@@ -152,7 +150,6 @@ export class TaskManager {
       pid: child.pid,
       command,
       cwd,
-      description: options.description,
       status: "running",
       exitCode: null,
       signal: null,
@@ -239,12 +236,21 @@ export class TaskManager {
     return this.buildReadResult(record, slice, begin + maxChars < record.totalChars);
   }
 
-  /** Read the retained tail of the output (does not move the cursor). */
-  tail(id: string, maxChars: number, filter?: string): TaskReadResult {
+  /**
+   * Read output for a synchronously completed command: when it exceeds maxChars,
+   * return head + tail via truncateMiddle so final error/summary lines stay visible.
+   */
+  readCompleted(id: string, maxChars: number): TaskReadResult {
     const record = this.require(id);
-    let slice = record.output.slice(-maxChars);
-    if (filter) slice = this.filterLines(slice, filter);
-    return this.buildReadResult(record, slice, record.output.length > maxChars);
+    const full = record.output;
+    record.readCursor = record.totalChars;
+    const truncated = full.length > maxChars || record.startChar > 0;
+    let slice = full.length > maxChars ? truncateMiddle(full, maxChars, "output") : full;
+    if (record.startChar > 0) {
+      const spillNote = record.spillPath ? ` (see ${record.spillPath})` : "";
+      slice = `[... ${record.startChar} earlier chars spilled before this window${spillNote} ...]\n${slice}`;
+    }
+    return this.buildReadResult(record, slice, truncated);
   }
 
   private filterLines(text: string, filter: string): string {
@@ -274,7 +280,7 @@ export class TaskManager {
 
   private require(id: string): TaskRecord {
     const record = this.tasks.get(id);
-    if (!record) throw new Error(`Unknown command_id: ${id}. Use manage_task action="list" to see commands.`);
+    if (!record) throw new Error(`Unknown command_id: ${id}.`);
     return record;
   }
 
@@ -306,45 +312,8 @@ export class TaskManager {
     return `Terminated ${record.id} (pid=${record.pid}).`;
   }
 
-  list(): Array<{
-    id: string;
-    status: TaskStatus;
-    pid: number;
-    exitCode: number | null;
-    durationMs: number;
-    command: string;
-    description?: string;
-  }> {
-    return Array.from(this.tasks.values()).map((task) => ({
-      id: task.id,
-      status: task.status,
-      pid: task.pid,
-      exitCode: task.exitCode,
-      durationMs: (task.endedAt ?? Date.now()) - task.startedAt,
-      command: truncateOneLine(task.command, 120),
-      ...(task.description ? { description: task.description } : {}),
-    }));
-  }
-
-  formatList(): string {
-    const tasks = this.list();
-    if (tasks.length === 0) return "No commands have been started in this session.";
-    return tasks
-      .map(
-        (task) =>
-          `${task.id} | ${task.status} | pid=${task.pid} | exit=${task.exitCode ?? "-"} | ${(task.durationMs / 1000).toFixed(1)}s | ${task.command}${task.description ? ` | ${task.description}` : ""}`
-      )
-      .join("\n");
-  }
-
   async shutdown(): Promise<void> {
     const running = Array.from(this.tasks.values()).filter((task) => task.status === "running");
     await Promise.allSettled(running.map((task) => killProcessGroup(task.pid, 500)));
-  }
-
-  counts(): { running: number; total: number } {
-    let running = 0;
-    for (const task of this.tasks.values()) if (task.status === "running") running += 1;
-    return { running, total: this.tasks.size };
   }
 }

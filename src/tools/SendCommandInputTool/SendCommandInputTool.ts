@@ -24,10 +24,6 @@ Args: CommandId, Input? | Terminate?, WaitMs?. Auto-approved.`,
       .optional()
       .describe("Milliseconds to wait for output after sending. Default 1000."),
   },
-  isReadOnly: false,
-  isDestructive: false,
-  isIdempotent: false,
-  openWorld: false,
   async call({ CommandId, Input, Terminate, WaitMs }, ctx) {
     const hasInput = Input !== undefined;
     const hasTerminate = Terminate === true;

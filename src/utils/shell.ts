@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,54 +30,99 @@ function parseEnvBlock(block: string): Record<string, string> {
 
 /**
  * Resolve the environment the user's terminal would have by running the login
- * shell interactively once (~/.zshrc, ~/.bashrc, ~/.profile exports: PATH,
- * nvm/conda, API tokens, SSH_AUTH_SOCK, ...). GUI apps and MCP hosts launch
- * servers with a minimal environment, which is why tools "work in Terminal"
- * but not from an agent. Bounded by a timeout; failures are non-fatal.
+ * shell interactively once asynchronously (~/.zshrc, ~/.bashrc, ~/.profile
+ * exports: PATH, nvm/conda, API tokens, SSH_AUTH_SOCK, ...). Non-blocking so
+ * the MCP initialize handshake never stalls on slow shell startup scripts.
  */
-export function captureLoginShellEnv(shell: string, timeoutMs = 5000): LoginShellEnvStatus {
+export async function captureLoginShellEnvAsync(shell: string, timeoutMs = 5000): Promise<LoginShellEnvStatus> {
   if (process.platform === "win32") {
-    return { attempted: false, captured: false, variableCount: 0, error: "login shell capture is not supported on Windows" };
+    return {
+      attempted: false,
+      captured: false,
+      variableCount: 0,
+      error: "login shell capture is not supported on Windows",
+    };
   }
   const startMarker = "__LOCAL_CODE_MCP_ENV_START__";
   const endMarker = "__LOCAL_CODE_MCP_ENV_END__";
   const probe = `printf '%s\\0' '${startMarker}'; env -0; printf '%s\\0' '${endMarker}'`;
-  try {
-    const result = spawnSync(shell, ["-ilc", probe], {
-      encoding: "buffer",
-      timeout: timeoutMs,
-      maxBuffer: 8 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, DISABLE_AUTO_UPDATE: "true" },
-    });
-    if (result.error) {
-      return { attempted: true, captured: false, variableCount: 0, shell, error: result.error.message };
-    }
-    const out = result.stdout?.toString("utf8") ?? "";
-    const start = out.indexOf(`${startMarker}\0`);
-    const end = out.indexOf(`${endMarker}\0`, start + 1);
-    if (start === -1 || end === -1) {
-      return {
+  const maxBytes = 8 * 1024 * 1024;
+
+  return await new Promise<LoginShellEnvStatus>((resolve) => {
+    let settled = false;
+    const chunks: Buffer[] = [];
+    let total = 0;
+
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(shell, ["-ilc", probe], {
+        stdio: ["ignore", "pipe", "ignore"],
+        detached: true,
+        env: { ...process.env, DISABLE_AUTO_UPDATE: "true" },
+      });
+    } catch (err) {
+      resolve({
         attempted: true,
         captured: false,
         variableCount: 0,
         shell,
-        error: "login shell did not return an environment block",
-      };
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
     }
-    const parsed = parseEnvBlock(out.slice(start + startMarker.length + 1, end));
-    for (const key of ["PWD", "OLDPWD", "SHLVL", "_"]) delete parsed[key];
-    loginShellEnv = parsed;
-    return { attempted: true, captured: true, variableCount: Object.keys(parsed).length, shell };
-  } catch (err) {
-    return {
-      attempted: true,
-      captured: false,
-      variableCount: 0,
-      shell,
-      error: err instanceof Error ? err.message : String(err),
+
+    const done = (status: LoginShellEnvStatus): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      unregisterChildGroup(child.pid);
+      resolve(status);
     };
-  }
+
+    registerChildGroup(child.pid);
+    const timer = setTimeout(() => {
+      void killProcessGroup(child.pid ?? 0, 500);
+      done({
+        attempted: true,
+        captured: false,
+        variableCount: 0,
+        shell,
+        error: `login shell probe timed out after ${timeoutMs}ms`,
+      });
+    }, timeoutMs);
+    timer.unref?.();
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (total >= maxBytes) return;
+      const keep = chunk.length > maxBytes - total ? chunk.subarray(0, maxBytes - total) : chunk;
+      chunks.push(keep);
+      total += keep.length;
+    });
+
+    child.on("error", (err) => {
+      done({ attempted: true, captured: false, variableCount: 0, shell, error: err.message });
+    });
+
+    child.on("close", () => {
+      const out = Buffer.concat(chunks, total).toString("utf8");
+      const start = out.indexOf(`${startMarker}\0`);
+      const end = out.indexOf(`${endMarker}\0`, start + 1);
+      if (start === -1 || end === -1) {
+        done({
+          attempted: true,
+          captured: false,
+          variableCount: 0,
+          shell,
+          error: "login shell did not return an environment block",
+        });
+        return;
+      }
+      const parsed = parseEnvBlock(out.slice(start + startMarker.length + 1, end));
+      for (const key of ["PWD", "OLDPWD", "SHLVL", "_"]) delete parsed[key];
+      loginShellEnv = parsed;
+      done({ attempted: true, captured: true, variableCount: Object.keys(parsed).length, shell });
+    });
+  });
 }
 
 export function getLoginShellEnv(): Record<string, string> | undefined {
@@ -228,7 +273,6 @@ export function buildChildEnv(overrides?: Record<string, string>): NodeJS.Proces
     env.USERPROFILE = home;
   }
   env.PATH = augmentPath(env.PATH);
-  delete env.LOCAL_CODE_MCP_TOKEN;
   return env;
 }
 

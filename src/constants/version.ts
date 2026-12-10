@@ -23,26 +23,4 @@ export const DEFAULT_LIMITS = {
   grepMaxLimit: 5000,
   globLimit: 50,
   globMaxLimit: 2000,
-  findFoldersLimit: 50,
-  maxTodos: 200,
 } as const;
-
-/** Directory names that are skipped when searching the whole home directory. */
-export const HOME_SEARCH_SKIP_DIRS = new Set([
-  "Library",
-  ".Trash",
-  "node_modules",
-  ".git",
-  ".cache",
-  "Applications",
-  ".npm",
-  ".bun",
-  ".cargo",
-  ".rustup",
-  ".pyenv",
-  ".nvm",
-  ".volta",
-  ".local",
-]);
-
-export const INSTRUCTION_FILE_NAMES = ["GEMINI.md", "AGENTS.md"] as const;

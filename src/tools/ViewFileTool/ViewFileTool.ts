@@ -23,10 +23,6 @@ ${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, 
     StartLine: z.number().int().min(1).optional().describe("Optional. Starting line to view, 1-indexed, inclusive."),
     EndLine: z.number().int().min(1).optional().describe("Optional. Ending line to view, 1-indexed, inclusive."),
   },
-  isReadOnly: true,
-  isDestructive: false,
-  isIdempotent: true,
-  openWorld: false,
   async call({ AbsolutePath, StartLine, EndLine }, ctx): Promise<ToolResult> {
     const filePath = ctx.policy.resolve(AbsolutePath, { mustExist: true, tryMacScreenshot: true });
     if (isBlockedDevicePath(filePath)) return errorResult(`Refusing to read special device file: ${filePath}`);

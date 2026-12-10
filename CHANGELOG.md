@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-10
+
+### Changed
+
+- **Focused 12-tool surface**: removed `manage_task`, `find_folders`, `connect_folders`, and `todo_write` (plus `TodoStore`, `projectContext`, and the `status` / `project` / `todos` MCP resources) to eliminate redundant/no-op tools and in-memory state that does not survive MCP process restarts.
+- **Non-blocking startup**: resolve the login shell environment asynchronously (`captureLoginShellEnvAsync`) instead of blocking the MCP initialize handshake with `spawnSync`, preventing startup handshake timeouts on slow shell profiles.
+- **Head + tail output for completed commands**: synchronously completed `run_command` outputs exceeding `--max-output` now return head + tail via `truncateMiddle` so final errors and summaries stay visible.
+- **Consistent default `baseDir`**: default `baseDir` to `realHomeDir()` when no `--root` is provided, matching `run_command` and `run_python`.
+- **Leaner schemas & code**: removed no-op parameters (`IsArtifact` on `write_to_file`, `RequiresNetworkAccess` and `intent` on `run_command`), unused per-tool annotation boilerplate, and dead helpers (`currentGitBranch`, `persistOutput`, `parseEnvAssignment`, `LOCAL_CODE_MCP_TOKEN`).
+- Simplified `server.instructions` to a compact summary.
+
 ## [1.1.1] - 2026-12-10
 
 ### Fixed

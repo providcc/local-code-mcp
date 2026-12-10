@@ -13,8 +13,9 @@ export function formatTaskRead(result: TaskReadResult, options: { heading?: stri
   ].join("\n");
 
   const notes: string[] = [];
-  if (result.truncated) notes.push("[output truncated - call command_status again for the rest]");
-  else if (result.status === "running" && result.remainingChars > 0) {
+  if (result.truncated && result.remainingChars > 0) {
+    notes.push("[output truncated - call command_status again for the rest]");
+  } else if (result.status === "running" && result.remainingChars > 0) {
     notes.push(`[${result.remainingChars} more chars available - call command_status again]`);
   }
   if (result.spilledTo) notes.push(`[older output spilled to ${result.spilledTo}]`);

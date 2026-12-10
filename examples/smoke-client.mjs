@@ -60,7 +60,6 @@ show(
   ).text
 );
 show("run_python", (await call("run_python", { Code: "import platform, os\nprint(platform.machine(), os.getcwd())" })).text);
-show("find_folders", (await call("find_folders", { FolderPattern: "local-code-mcp" })).text, 300);
 
 show("write_to_file", (await call("write_to_file", { TargetFile: tmpFile, Content: "alpha\nbeta\ngamma\n" })).text);
 show(
@@ -82,18 +81,13 @@ const port = 18000 + Math.floor(Math.random() * 2000);
 const server = await call("run_command", {
   CommandLine: `python3 -m http.server ${port} --bind 127.0.0.1 --directory /tmp`,
   WaitMsBeforeAsync: 700,
-  intent: "start a local HTTP server for the smoke test",
 });
 const commandId = server.text.match(/command_id: (cmd-\d+)/)?.[1];
 show("run_command(background http server)", server.text);
 if (commandId) {
   show("web_fetch(localhost)", (await call("web_fetch", { Url: `http://127.0.0.1:${port}/` })).text, 200);
-  show("manage_task(cancel)", (await call("manage_task", { Action: "cancel", TaskId: commandId })).text);
+  show("send_command_input(terminate)", (await call("send_command_input", { CommandId: commandId, Terminate: true, WaitMs: 1000 })).text);
 }
-
-show("todo_write", (await call("todo_write", { Todos: [{ Content: "smoke test", Status: "completed" }] })).text);
-const status = await client.readResource({ uri: "local-code-mcp://status" });
-show("status resource", status.contents?.[0]?.text ?? "", 600);
 
 await client.close();
 console.log("\nsmoke test complete");

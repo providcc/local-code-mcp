@@ -6,13 +6,11 @@ import test from "node:test";
 import { expandPathVariables, PathPolicy } from "../dist/utils/pathPolicy.js";
 import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.js";
 import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
-import { StreamCapture, augmentPath, buildChildEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
+import { StreamCapture, augmentPath, buildChildEnv, captureLoginShellEnvAsync, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
 import { decodeEntities, htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
 import { isPrivateAddress } from "../dist/utils/net.js";
 import { formatBytes, countLines, looksBinary, decodeText } from "../dist/utils/file.js";
-import { TodoStore } from "../dist/utils/todos.js";
 import { parseConfig, ALL_TOOLS } from "../dist/context/config.js";
-import { inspectProject } from "../dist/context/projectContext.js";
 
 function tmpDir(prefix = "local-code-mcp-unit-") {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -151,26 +149,16 @@ test("unit: login shell environment is merged into child env", () => {
   assert.equal(buildChildEnv().LCM_TEST_TOKEN, undefined);
 });
 
-test("unit: todo store", () => {
-  const store = new TodoStore();
-  store.replace([
-    { content: "a", status: "pending" },
-    { content: "b", status: "in_progress" },
-  ]);
-  assert.equal(store.summary().inProgress, 1);
-  assert.match(store.format(), /\[~\] b/);
-  assert.throws(() => store.replace(new Array(201).fill({ content: "x", status: "pending" })), /Too many todos/);
-});
-
 test("unit: config defaults are permissive", () => {
   const config = parseConfig([], {});
   assert.deepEqual(config.roots, ["/"]);
+  assert.equal(config.baseDir, realHomeDir());
   assert.equal(config.autoApprove, true);
   assert.equal(config.loginShellEnv, true);
   assert.equal(config.readOnly, false);
   assert.deepEqual(config.denyGlobs, []);
   assert.equal(config.disabledTools.size, 0);
-  assert.equal(ALL_TOOLS.length, 16);
+  assert.equal(ALL_TOOLS.length, 12);
 
   const strict = parseConfig(["--read-only", "--no-shell", "--no-network", "--deny", "**/.ssh/**"], {});
   assert.ok(strict.disabledTools.has("write_to_file"));
@@ -200,7 +188,7 @@ test("unit: augmentPath preserves user PATH precedence and decodeEntities handle
   assert.equal(decodeEntities("&#99999999; &#x110000;"), "&#99999999; &#x110000;");
 });
 
-test("unit: expandPathVariables uses loginShellEnv, editUtils omits phantom trailing line, and inspectProject supports git worktrees", () => {
+test("unit: expandPathVariables uses loginShellEnv, editUtils omits phantom trailing line, and async shell probe resolves", async () => {
   setLoginShellEnv({ LCM_WORKSPACE: "/tmp/lcm-work" });
   try {
     assert.equal(expandPathVariables("$LCM_WORKSPACE/src"), "/tmp/lcm-work/src");
@@ -211,20 +199,8 @@ test("unit: expandPathVariables uses loginShellEnv, editUtils omits phantom trai
   const edit = applyEdit("one\ntwo\n", { targetContent: "two", replacementContent: "TWO" }, "f");
   assert.doesNotMatch(edit.result.snippet, /\b3\u2192/);
 
-  const root = tmpDir("local-code-mcp-wt-");
-  try {
-    const realGitDir = path.join(root, "real-git");
-    const worktree = path.join(root, "wt");
-    fs.mkdirSync(path.join(realGitDir, "refs", "heads", "feat"), { recursive: true });
-    fs.mkdirSync(worktree, { recursive: true });
-    fs.writeFileSync(path.join(realGitDir, "HEAD"), "ref: refs/heads/feat/test\n");
-    fs.writeFileSync(path.join(realGitDir, "refs", "heads", "feat", "test"), "deadbeef1234\n");
-    fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${realGitDir}\n`);
-
-    const info = inspectProject(worktree);
-    assert.equal(info.gitBranch, "feat/test");
-    assert.equal(info.gitHead, "deadbeef1234");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+  if (process.platform !== "win32") {
+    const status = await captureLoginShellEnvAsync("/bin/sh", 3000);
+    assert.equal(status.attempted, true);
   }
 });

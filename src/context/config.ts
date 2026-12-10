@@ -13,15 +13,11 @@ export const ALL_TOOLS = [
   "multi_replace_file_content",
   "find_by_name",
   "grep_search",
-  "find_folders",
-  "connect_folders",
   "run_command",
   "command_status",
   "send_command_input",
   "run_python",
-  "manage_task",
   "web_fetch",
-  "todo_write",
 ] as const;
 
 export type ToolName = (typeof ALL_TOOLS)[number];
@@ -281,8 +277,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
     ...cliRoots,
   ];
   const roots = normalizeRoots(explicitRoots);
-  // With an explicit root, relative paths resolve inside it; otherwise against cwd.
-  const baseDir = explicitRoots.length > 0 ? roots[0]! : process.cwd();
+  // With an explicit root, relative paths resolve inside it; otherwise against the real user home.
+  const baseDir = explicitRoots.length > 0 ? roots[0]! : realHomeDir();
 
   const readOnly = readOnlyFlag ?? parseBoolean("LOCAL_CODE_MCP_READ_ONLY", env.LOCAL_CODE_MCP_READ_ONLY, false);
   const allowShell = allowShellFlag ?? parseBoolean("LOCAL_CODE_MCP_ALLOW_SHELL", env.LOCAL_CODE_MCP_ALLOW_SHELL, true);

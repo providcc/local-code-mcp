@@ -33,10 +33,6 @@ Args: SearchDirectory, Pattern, MaxDepth?, Type?, MaxResults?. Auto-approved.`,
       .optional()
       .describe(`Maximum results (default ${DEFAULT_LIMITS.globLimit}, max ${DEFAULT_LIMITS.globMaxLimit}).`),
   },
-  isReadOnly: true,
-  isDestructive: false,
-  isIdempotent: true,
-  openWorld: false,
   async call({ SearchDirectory, Pattern, MaxDepth, Type, MaxResults }, ctx) {
     const root = ctx.policy.resolve(SearchDirectory, { mustExist: true });
     if (!fs.statSync(root).isDirectory()) throw new Error(`SearchDirectory is not a directory: ${root}`);

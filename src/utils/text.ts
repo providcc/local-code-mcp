@@ -100,9 +100,3 @@ export function htmlToMarkdown(html: string, baseUrl: string): string {
 
   return title ? `# ${title}\n\n${text}` : text;
 }
-
-export function parseEnvAssignment(value: string): [string, string] | undefined {
-  const eq = value.indexOf("=");
-  if (eq <= 0) return undefined;
-  return [value.slice(0, eq), value.slice(eq + 1)];
-}

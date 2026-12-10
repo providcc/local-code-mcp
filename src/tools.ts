@@ -9,15 +9,11 @@ import { ReplaceFileContentTool } from "./tools/ReplaceFileContentTool/ReplaceFi
 import { MultiReplaceFileContentTool } from "./tools/MultiReplaceFileContentTool/MultiReplaceFileContentTool.js";
 import { FindByNameTool } from "./tools/FindByNameTool/FindByNameTool.js";
 import { GrepSearchTool } from "./tools/GrepSearchTool/GrepSearchTool.js";
-import { FindFoldersTool } from "./tools/FindFoldersTool/FindFoldersTool.js";
-import { ConnectFoldersTool } from "./tools/ConnectFoldersTool/ConnectFoldersTool.js";
 import { RunCommandTool } from "./tools/RunCommandTool/RunCommandTool.js";
 import { CommandStatusTool } from "./tools/CommandStatusTool/CommandStatusTool.js";
 import { SendCommandInputTool } from "./tools/SendCommandInputTool/SendCommandInputTool.js";
 import { RunPythonTool } from "./tools/RunPythonTool/RunPythonTool.js";
-import { ManageTaskTool } from "./tools/ManageTaskTool/ManageTaskTool.js";
 import { WebFetchTool } from "./tools/WebFetchTool/WebFetchTool.js";
-import { TodoWriteTool } from "./tools/TodoWriteTool/TodoWriteTool.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const ALL_TOOL_DEFS: ReadonlyArray<ToolDef<any>> = [
@@ -28,19 +24,16 @@ export const ALL_TOOL_DEFS: ReadonlyArray<ToolDef<any>> = [
   MultiReplaceFileContentTool,
   FindByNameTool,
   GrepSearchTool,
-  FindFoldersTool,
-  ConnectFoldersTool,
   RunCommandTool,
   CommandStatusTool,
   SendCommandInputTool,
   RunPythonTool,
-  ManageTaskTool,
   WebFetchTool,
-  TodoWriteTool,
 ];
 
 /** Registers every enabled ToolDef on the MCP server. */
 export function registerAllTools(server: McpServer, ctx: ToolUseContext): void {
+  const annotations = ctx.toolAnnotations();
   for (const tool of ALL_TOOL_DEFS) {
     if (!ctx.isToolEnabled(tool.name as ToolName)) continue;
 
@@ -54,12 +47,7 @@ export function registerAllTools(server: McpServer, ctx: ToolUseContext): void {
         title: tool.title,
         description,
         inputSchema,
-        annotations: ctx.toolAnnotations({
-          readOnly: tool.isReadOnly,
-          destructive: tool.isDestructive,
-          idempotent: tool.isIdempotent,
-          openWorld: tool.openWorld,
-        }),
+        annotations,
       },
       async (args) =>
         ctx.executeTool(tool.name, args, async () => {

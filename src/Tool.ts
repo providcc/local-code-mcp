@@ -27,22 +27,11 @@ export function errorResult(message: string): ToolResult {
 
 export type ToolShape = Record<string, z.ZodTypeAny>;
 
-export interface ToolAnnotationsSpec {
-  readOnly: boolean;
-  destructive: boolean;
-  idempotent: boolean;
-  openWorld: boolean;
-}
-
 export interface ToolDef<TShape extends ToolShape = ToolShape> {
   name: string;
   title: string;
   description: string | ((ctx: ToolUseContext) => string);
   inputSchema: TShape | ((ctx: ToolUseContext) => TShape);
-  isReadOnly: boolean;
-  isDestructive: boolean;
-  isIdempotent: boolean;
-  openWorld: boolean;
   validateInput?: (
     input: z.infer<z.ZodObject<TShape>>,
     ctx: ToolUseContext

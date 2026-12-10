@@ -31,10 +31,6 @@ the original file. Args: TargetFile, ReplacementChunks. De-sandboxed and auto-ap
         'A JSON array of chunks (or a string containing it). Each chunk: StartLine, EndLine, TargetContent, ReplacementContent, optional AllowMultiple.'
       ),
   },
-  isReadOnly: false,
-  isDestructive: true,
-  isIdempotent: false,
-  openWorld: false,
   async call({ TargetFile, ReplacementChunks }, ctx) {
     const filePath = ctx.policy.resolve(TargetFile, { mustExist: true });
     if (!fs.statSync(filePath).isFile()) return errorResult(`Not a regular file: ${filePath}`);

@@ -19,10 +19,6 @@ Args: DirectoryPath.`,
       .min(1)
       .describe("The absolute path of the directory to list. May contain environment variables such as $HOME."),
   },
-  isReadOnly: true,
-  isDestructive: false,
-  isIdempotent: true,
-  openWorld: false,
   async call({ DirectoryPath }, ctx) {
     const dir = ctx.policy.resolve(DirectoryPath, { mustExist: true });
     const stat = fs.statSync(dir);

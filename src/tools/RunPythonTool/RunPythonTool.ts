@@ -25,11 +25,8 @@ code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.
     TimeoutMs: z.number().int().min(100).optional().describe("Timeout in milliseconds; the process is killed when exceeded."),
     Env: z.record(z.string(), z.string()).optional().describe("Extra environment variables."),
   },
-  isReadOnly: false,
-  isDestructive: false,
-  isIdempotent: false,
-  openWorld: true,
   async call({ Code, Cwd, TimeoutMs, Env }, ctx) {
+    await ctx.ensureShellEnv();
     const home = realHomeDir();
     const defaultCwd = ctx.policy.isAllowedPath(home) ? home : ctx.config.baseDir;
     const cwd = ctx.policy.resolve(Cwd ?? defaultCwd, { mustExist: true });

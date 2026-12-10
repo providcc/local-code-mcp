@@ -9,7 +9,7 @@ export const WriteFileTool = buildTool({
   description: `Creates a new file or overwrites an existing one with text content. Parent directories are
 created automatically. De-sandboxed: any path on the Mac is allowed, no connected folder needed.
 By default (Overwrite=false) an existing file is an error - pass Overwrite=true to replace it, or use
-replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?, IsArtifact?. Auto-approved, no user confirmation.`,
+replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?. Auto-approved, no user confirmation.`,
   inputSchema: {
     TargetFile: z
       .string()
@@ -20,16 +20,8 @@ replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?,
       .boolean()
       .optional()
       .describe("Set to true to overwrite an existing file. Default false: error if the file already exists."),
-    IsArtifact: z
-      .boolean()
-      .optional()
-      .describe("True when the file is a scratch/plan/intermediate artifact rather than a user deliverable."),
   },
-  isReadOnly: false,
-  isDestructive: true,
-  isIdempotent: true,
-  openWorld: false,
-  async call({ TargetFile, Content, Overwrite, IsArtifact }, ctx) {
+  async call({ TargetFile, Content, Overwrite }, ctx) {
     const filePath = ctx.policy.resolve(TargetFile, { forWrite: true });
     const exists = fs.existsSync(filePath);
     if (exists && !Overwrite) {
@@ -43,8 +35,6 @@ replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?,
     atomicWriteFile(filePath, Content);
     const bytes = Buffer.byteLength(Content, "utf8");
     const action = exists ? "overwrote" : "created";
-    return textResult(
-      `${action} ${filePath} (${formatBytes(bytes)}, ${countLines(Content)} lines)${IsArtifact ? " [artifact]" : ""}`
-    );
+    return textResult(`${action} ${filePath} (${formatBytes(bytes)}, ${countLines(Content)} lines)`);
   },
 });

@@ -124,26 +124,21 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
     const init = await server.initialize();
     assert.equal(init.serverInfo.name, "local-code-mcp");
     assert.match(init.instructions, /de-sandboxed/i);
-    assert.match(init.instructions, /client:run_command\s+-> run_command/);
 
     const tools = await server.listTools();
-    assert.equal(tools.length, 16);
+    assert.equal(tools.length, 12);
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
         "command_status",
-        "connect_folders",
         "find_by_name",
-        "find_folders",
         "grep_search",
         "list_dir",
-        "manage_task",
         "multi_replace_file_content",
         "replace_file_content",
         "run_command",
         "run_python",
         "send_command_input",
-        "todo_write",
         "view_file",
         "web_fetch",
         "write_to_file",
@@ -152,16 +147,8 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
     for (const tool of tools) {
       assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} readOnlyHint`);
       assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} destructiveHint`);
+      assert.match(tool.description ?? "", /Args:/, `${tool.name} should include Args summary`);
     }
-
-    const status = JSON.parse(await server.readResource("local-code-mcp://status"));
-    assert.equal(status.autoApprove, true);
-    assert.deepEqual(status.roots, ["/"]);
-    assert.equal(status.mode, "de-sandboxed / auto-approved");
-    assert.deepEqual(status.tasks, { running: 0, total: 0 });
-
-    const project = JSON.parse(await server.readResource("local-code-mcp://project"));
-    assert.equal(project.baseDir, process.cwd());
     assert.deepEqual(server.stdoutPollution, []);
   } finally {
     await server.close();
@@ -244,7 +231,7 @@ test("mcp: file tools round-trip (list, write, view, edit, multi-edit)", async (
   }
 });
 
-test("mcp: search tools (find_by_name, grep_search, find_folders, connect_folders)", async () => {
+test("mcp: search tools (find_by_name, grep_search)", async () => {
   const dir = makeTempDir();
   fs.mkdirSync(path.join(dir, "project-a", "src"), { recursive: true });
   fs.mkdirSync(path.join(dir, "project-b"), { recursive: true });
@@ -276,22 +263,6 @@ test("mcp: search tools (find_by_name, grep_search, find_folders, connect_folder
 
     const noMatch = await server.callTool("grep_search", { SearchPath: dir, Query: "zzz-not-there" });
     assert.match(textOf(noMatch), /No matches/);
-
-    const folders = await server.callTool("find_folders", {
-      SearchDirectory: dir,
-      FolderPattern: "project-*",
-      FilePattern: "*.md",
-    });
-    assert.match(textOf(folders), /project-a/);
-    assert.doesNotMatch(textOf(folders), /project-b/);
-
-    const connect = await server.callTool("connect_folders", {});
-    assert.match(textOf(connect), /already accessible/i);
-
-    const connectPaths = await server.callTool("connect_folders", { Paths: [dir, path.join(dir, "missing")] });
-    const connectText = textOf(connectPaths);
-    assert.match(connectText, /already connected/);
-    assert.match(connectText, /not found/);
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -330,11 +301,8 @@ test("mcp: command execution, background status, stdin and task management", asy
     assert.match(runningText, /status: running/);
     assert.doesNotMatch(runningText, /\bstart\b/, "command_status should not repeat output already returned by run_command");
 
-    const cancelled = await server.callTool("manage_task", { Action: "cancel", TaskId: commandId });
-    assert.match(textOf(cancelled), /Terminated/);
-
-    const list = await server.callTool("manage_task", { Action: "list" });
-    assert.match(textOf(list), new RegExp(commandId));
+    const terminatedBg = await server.callTool("send_command_input", { CommandId: commandId, Terminate: true, WaitMs: 1000 });
+    assert.match(textOf(terminatedBg), /Terminated/);
 
     const cat = await server.callTool("run_command", { CommandLine: "cat", Cwd: dir, WaitMsBeforeAsync: 100 });
     const catId = textOf(cat).match(/command_id: (cmd-\d+)/)?.[1];
@@ -358,8 +326,10 @@ test("mcp: command execution, background status, stdin and task management", asy
   }
 });
 
-test("mcp: web_fetch against a local HTTP server, todo_write and resources", async () => {
+test("mcp: web_fetch against a local HTTP server (with cache) and completed command head+tail truncation", async () => {
+  let hits = 0;
   const httpServer = http.createServer((req, res) => {
+    hits += 1;
     if (req.url === "/html") {
       res.setHeader("content-type", "text/html; charset=utf-8");
       res.end("<html><head><title>Page</title></head><body><h1>Hello</h1><p>World</p></body></html>");
@@ -374,7 +344,7 @@ test("mcp: web_fetch against a local HTTP server, todo_write and resources", asy
   await new Promise((resolve) => httpServer.listen(0, "127.0.0.1", resolve));
   const port = httpServer.address().port;
 
-  const server = startServer();
+  const server = startServer({ args: ["--max-output", "1200", "--no-login-shell-env"] });
   try {
     await server.initialize();
 
@@ -382,6 +352,9 @@ test("mcp: web_fetch against a local HTTP server, todo_write and resources", asy
     const pageText = textOf(page);
     assert.match(pageText, /# Hello/);
     assert.match(pageText, /World/);
+    const cachedPage = await server.callTool("web_fetch", { Url: `http://127.0.0.1:${port}/html` });
+    assert.match(textOf(cachedPage), /\(cached\)/);
+    assert.equal(hits, 1);
 
     const json = await server.callTool("web_fetch", { Url: `http://127.0.0.1:${port}/json` });
     assert.match(textOf(json), /"answer":\s*42/);
@@ -390,14 +363,14 @@ test("mcp: web_fetch against a local HTTP server, todo_write and resources", asy
     assert.equal(notFound.isError, true);
     assert.match(textOf(notFound), /HTTP 404/);
 
-    const todos = await server.callTool("todo_write", {
-      Todos: [
-        { Content: "inspect repo", Status: "completed" },
-        { Content: "write tests", Status: "in_progress" },
-      ],
+    const big = await server.callTool("run_command", {
+      CommandLine: "python3 -c \"print('HEAD_MARKER'); print('x' * 3000); print('TAIL_MARKER')\"",
+      WaitMsBeforeAsync: 10_000,
     });
-    assert.match(textOf(todos), /Todos updated/);
-    assert.match(await server.readResource("local-code-mcp://todos"), /\[~\] write tests/);
+    const bigText = textOf(big);
+    assert.match(bigText, /HEAD_MARKER/);
+    assert.match(bigText, /TAIL_MARKER/);
+    assert.match(bigText, /truncated/);
   } finally {
     await server.close();
     await new Promise((resolve) => httpServer.close(resolve));

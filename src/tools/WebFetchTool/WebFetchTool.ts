@@ -146,10 +146,6 @@ followed. Args: Url, MaxChars?, NoCache?. Auto-approved, no user confirmation.`,
     MaxChars: z.number().int().min(1000).max(1_000_000).optional().describe("Maximum characters to return. Default 100000."),
     NoCache: z.boolean().optional().describe("Bypass the 15-minute response cache."),
   },
-  isReadOnly: true,
-  isDestructive: false,
-  isIdempotent: true,
-  openWorld: true,
   async call({ Url, MaxChars, NoCache }, ctx) {
     let parsed: URL;
     try {

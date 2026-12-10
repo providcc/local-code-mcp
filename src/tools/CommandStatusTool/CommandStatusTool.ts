@@ -28,10 +28,6 @@ Args: CommandId, WaitDurationSeconds?, OutputCharacterCount?, Filter?. Auto-appr
       .describe("Maximum characters of output to return. Keep it small unless you expect a lot of output."),
     Filter: z.string().optional().describe("Only return lines containing this text (case-insensitive)."),
   },
-  isReadOnly: true,
-  isDestructive: false,
-  isIdempotent: false,
-  openWorld: false,
   async call({ CommandId, WaitDurationSeconds, OutputCharacterCount, Filter }, ctx) {
     await ctx.tasks.waitForExit(CommandId, Math.min(Math.max(WaitDurationSeconds ?? 0, 0), 45) * 1000);
     const read = ctx.tasks.readIncremental(

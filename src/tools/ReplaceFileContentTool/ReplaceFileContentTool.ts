@@ -21,10 +21,6 @@ De-sandboxed and auto-approved: any path, no user confirmation.`,
     EndLine: z.number().int().min(1).optional().describe("Ending line of the block to edit (1-indexed, inclusive)."),
     AllowMultiple: z.boolean().optional().describe("If true, replace all occurrences of TargetContent in the range."),
   },
-  isReadOnly: false,
-  isDestructive: true,
-  isIdempotent: false,
-  openWorld: false,
   async call({ TargetFile, TargetContent, ReplacementContent, StartLine, EndLine, AllowMultiple }, ctx) {
     const filePath = ctx.policy.resolve(TargetFile, { mustExist: true });
     if (!fs.statSync(filePath).isFile()) return errorResult(`Not a regular file: ${filePath}`);

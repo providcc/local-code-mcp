@@ -35,11 +35,8 @@ Auto-approved, no user confirmation.`,
       .describe(`Maximum matching lines (default ${DEFAULT_LIMITS.grepLimit}, max ${DEFAULT_LIMITS.grepMaxLimit}).`),
     ContextLines: z.number().int().min(0).max(10).optional().describe("Lines of context around each match. Default 0."),
   },
-  isReadOnly: true,
-  isDestructive: false,
-  isIdempotent: true,
-  openWorld: false,
   async call({ SearchPath, Query, CaseInsensitive, IsRegex, IncludePattern, ExcludePattern, MaxResults, ContextLines }, ctx) {
+    await ctx.ensureShellEnv();
     const root = ctx.policy.resolve(SearchPath, { mustExist: true });
     const stat = fs.statSync(root);
     if (!stat.isFile() && !stat.isDirectory()) throw new Error(`SearchPath is not a file or directory: ${root}`);

@@ -120,8 +120,7 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | **Drive dev servers and REPLs** | Background commands expose `command_id`, `command_status` and `send_command_input` for interactive stdin. |
 | **Inspect logs and system files** | Read `/var/log`, dotfiles, or a crashed process's output without sandbox restrictions. |
 | **Automate macOS developer tools** | Use `osascript`, `open`, `xcrun`, Homebrew binaries - the sandbox normally blocks `.app` executables and the pasteboard. |
-| **Let an agent plan a long task** | `todo_write` keeps a structured task list; `manage_task` lists or kills background work. |
-| **Fetch docs and local dev servers** | `web_fetch` handles HTML→Markdown and allows localhost/private addresses by default. |
+| **Fetch docs and local dev servers** | `web_fetch` handles HTML→Markdown, caches responses for 15 minutes, and allows localhost/private addresses by default. |
 | **Use MUSE / other sandboxed agents** | Standard MCP over stdio; no Gemini-specific dependency in the protocol layer. |
 
 ---
@@ -135,17 +134,13 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `write_to_file` | Create a file (parents auto-created) or overwrite with `Overwrite: true`. |
 | `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF and curly quotes. |
 | `multi_replace_file_content` | Several non-contiguous edits in one atomic write; all chunks validated first. |
-| `find_by_name` | Glob search for files/directories, with depth and type limits. |
+| `find_by_name` | Glob search for files/directories (newest first), with depth and type limits. |
 | `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs. |
-| `find_folders` | Find folders by name and/or the files they contain across the home directory. |
-| `connect_folders` | Compatibility no-op: every folder is already accessible in full-disk mode. |
 | `run_command` | Native shell command with backgrounding, `command_id`, timeout, env and stdin. |
 | `command_status` | Wait (up to 45 s) and read **new** output of a background command. |
 | `send_command_input` | Write stdin to a running command or terminate its process group. |
 | `run_python` | Stateless Python 3 snippet returning stdout/stderr/exit code. |
-| `manage_task` | List / inspect / cancel background commands. |
-| `web_fetch` | Fetch http(s) URLs, HTML→Markdown, 15-minute cache. |
-| `todo_write` | Session todo list for multi-step planning. |
+| `web_fetch` | Fetch http(s) URLs (including localhost), HTML→Markdown, 15-minute cache. |
 
 ### Mapping from Gemini task-mode tools
 
@@ -158,22 +153,17 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `client:multi_replace_file_content` | `multi_replace_file_content` |
 | `client:find_by_name` | `find_by_name` |
 | `client:grep_search` | `grep_search` |
-| `client:find_folders` | `find_folders` |
-| `client:connect_folders` | `connect_folders` |
 | `client:run_command` | `run_command` |
 | `client:command_status` | `command_status` |
 | `client:send_command_input` | `send_command_input` |
 | `client:run_python` | `run_python` |
-| `manage_task` | `manage_task` |
-| - | `web_fetch`, `todo_write` |
+| - | `web_fetch` |
 
-The server's `initialize` instructions tell the model to prefer these tools over the sandboxed
-`client:*` versions. See [docs/gemini-client-tools.md](docs/gemini-client-tools.md) for the full
-extracted client-tool inventory.
+See [docs/gemini-client-tools.md](docs/gemini-client-tools.md) for the full extracted client-tool inventory.
 
 ### Task interaction pattern
 
-`run_command` waits `WaitMsBeforeAsync` (max 10 s) and either returns the completed output or
+`run_command` waits `WaitMsBeforeAsync` (max 10 s) and either returns the completed output (head + tail if large) or
 backgrounds the command:
 
 ```text
@@ -182,7 +172,6 @@ run_command { CommandLine: "npm run dev", WaitMsBeforeAsync: 500 }
 command_status { CommandId: "cmd-3", WaitDurationSeconds: 10 }   # incremental output
 send_command_input { CommandId: "cmd-3", Input: "q\n", WaitMs: 1000 }
 send_command_input { CommandId: "cmd-3", Terminate: true, WaitMs: 1000 }
-manage_task { Action: "list" } | { Action: "cancel", TaskId: "cmd-3" }
 ```
 
 Output is kept in a bounded in-memory window; when it overflows, older text is spilled to a log
@@ -195,31 +184,24 @@ file in the session output directory and the path is reported.
 ```text
 src/
 ├── Tool.ts                     # buildTool(), ToolDef, ValidationResult, ToolResult
-├── tools.ts                    # central registry + MCP adapter
+├── tools.ts                    # central registry + MCP adapter (12 tools)
 ├── index.ts                    # bin shim
 ├── entrypoints/cli.ts          # CLI parsing, signals, stdio transport
 ├── constants/version.ts        # name, version, limits
 ├── context/
 │   ├── config.ts              # flags/env -> Config (no config files or config dir)
-│   ├── projectContext.ts      # GEMINI.md / AGENTS.md, manifests, git HEAD
-│   └── runtime.ts             # ToolUseContext: policy, tasks, todos, audit, instructions
-├── server/mcpServer.ts         # McpServer factory + status/project/todos resources
+│   └── runtime.ts             # ToolUseContext: policy, tasks, async shell env, audit
+├── server/mcpServer.ts         # McpServer factory
 ├── tasks/TaskManager.ts        # process-group tasks, ring buffer, spill files, stdin
-├── utils/                      # pathPolicy, shell, grep, glob, walk, file, text, net, todos, audit, logger
+├── utils/                      # pathPolicy, shell, grep, glob, walk, file, text, net, audit, logger
 └── tools/
-    ├── ListDirTool/            ├── GrepSearchTool/        ├── RunCommandTool/
-    ├── ViewFileTool/           ├── FindFoldersTool/       ├── CommandStatusTool/
-    ├── WriteFileTool/          ├── ConnectFoldersTool/    ├── SendCommandInputTool/
-    ├── ReplaceFileContentTool/ ├── ManageTaskTool/        ├── RunPythonTool/
-    ├── MultiReplaceFileContentTool/ ├── WebFetchTool/     └── TodoWriteTool/
+    ├── ListDirTool/            ├── FindByNameTool/          ├── RunCommandTool/
+    ├── ViewFileTool/           ├── GrepSearchTool/          ├── CommandStatusTool/
+    ├── WriteFileTool/          ├── RunPythonTool/           ├── SendCommandInputTool/
+    ├── ReplaceFileContentTool/ ├── WebFetchTool/
+    ├── MultiReplaceFileContentTool/
     └── shared/                 # editUtils (line ranges, quote/EOL normalization), commandFormat
 ```
-
-MCP resources:
-
-- `local-code-mcp://status` - roots, auto-approval mode, sandbox diagnostics, tools, tasks, todos, limits.
-- `local-code-mcp://project` - working directory, instruction files, manifests, git HEAD.
-- `local-code-mcp://todos` - current todo list.
 
 ---
 
@@ -290,8 +272,7 @@ the stdin/stdout of the process that launched it.
 **Does it need a Gemini API key?** No. The Gemini App is the model host; this server only provides
 tools.
 
-**Do I need to connect folders?** No. Full disk access is the default; `connect_folders` is a
-compatibility no-op.
+**Do I need to connect folders?** No. Full disk access is the default.
 
 **Why are all tools auto-approved?** The server is designed for trusted local agents and sets
 permissive MCP annotations on every tool. Use `--read-only`, `--no-shell`, `--root` or `--deny`

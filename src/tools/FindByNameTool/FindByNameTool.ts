@@ -5,6 +5,7 @@ import path from "node:path";
 import { DEFAULT_LIMITS, VCS_SKIP_DIRS } from "../../constants/version.js";
 import { formatBytes } from "../../utils/file.js";
 import { globToRegExp } from "../../utils/glob.js";
+import { clipLines } from "../../utils/text.js";
 import { walkDirectory } from "../../utils/walk.js";
 
 const TypeEnum = z.enum(["file", "directory", "any"]);
@@ -90,9 +91,13 @@ Args: SearchDirectory, Pattern, MaxDepth?, Type?, MaxResults?.`,
         : `[FILE] ${m.relative}  ${formatBytes(m.size)}  ${date}`;
     });
     const more = matches.length > shown.length || hitScanCap || result.stopped;
-    const truncated = more
+    const notice = more
       ? `\n... showing newest ${shown.length} of ${matches.length}${hitScanCap || result.stopped ? "+" : ""} match(es); narrow the pattern or path.`
       : "";
-    return textResult(`Found ${shown.length} match(es) for "${Pattern}" under ${root}:\n${lines.join("\n")}${truncated}`);
+    const header = `Found ${shown.length} match(es) for "${Pattern}" under ${root}:`;
+    const budget = Math.max(1000, ctx.config.maxOutputChars - header.length - notice.length - 2);
+    const clipped = clipLines(lines.join("\n"), budget);
+    const clipNote = clipped.truncated ? "\n... [output clipped by the output budget]" : "";
+    return textResult(`${header}\n${clipped.text}${notice}${clipNote}`);
   },
 });

@@ -4,6 +4,37 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.5.0] - 2026-12-10
+
+### Added
+
+- OpenCode-parity review for every tool in [docs/opencode-tool-parity.md](docs/opencode-tool-parity.md).
+- `replace_file_content` / `multi_replace_file_content`: miss hints that show the closest numbered
+  lines or report that `ReplacementContent` is already present; an out-of-range message when
+  `TargetContent` exists elsewhere; no-op edits are rejected.
+- `list_dir` pages large directories with `Offset` and `MaxEntries` and reports `NextOffset`.
+- `grep_search` accepts `IncludeHidden`; `web_fetch` accepts `Format` (markdown/text/html) and
+  `TimeoutSeconds`.
+- `view_file` gives a `pdftotext` hint for PDFs instead of a generic binary-file error.
+- A synchronous `run_command` result that exceeds the inline budget now writes the complete log
+  to the session output directory and reports its path.
+
+### Changed
+
+- Edit matching now mirrors OpenCode's tiers: exact, CRLF/look-alike normalization (quotes,
+  dashes and exotic spaces), then a line-wise trailing-whitespace match. Replacements keep the
+  matched region's line endings, and strings that differ only in `\r` edit the exact bytes.
+- `apply_patch` context matching adds OpenCode's normalized tier for look-alike characters.
+- `grep_search`, `find_by_name` and `run_python` clip results to the output budget instead of
+  returning arbitrarily large payloads.
+- `web_fetch` rejects URLs with embedded credentials, strips fragments before caching, and keys
+  the cache per format.
+
+### Fixed
+
+- `grep_search`'s built-in scanner now skips hidden files by default, matching ripgrep.
+- `view_file` no longer reports an inverted line window if a page returns no complete line.
+
 ## [1.4.0] - 2026-12-10
 
 ### Added

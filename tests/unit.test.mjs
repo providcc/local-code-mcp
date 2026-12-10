@@ -7,6 +7,7 @@ import test from "node:test";
 import { expandPathVariables, PathPolicy } from "../dist/utils/pathPolicy.js";
 import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.js";
 import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
+import { clipLines, htmlToText } from "../dist/utils/text.js";
 import { StreamCapture, augmentPath, buildChildEnv, captureLoginShellEnvAsync, loginShellProbeEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
 import { decodeEntities, htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
 import { isPrivateAddress, lookupPublicAddress } from "../dist/utils/net.js";
@@ -100,6 +101,49 @@ test("unit: edit utils line ranges, quotes and CRLF", () => {
   assert.deepEqual(normalizeForMatch("a\r\nb").normalized, "a\nb");
 });
 
+test("unit: edit matching tolerates look-alikes, trailing whitespace and mixed line endings", () => {
+  const spaced = applyEdit("alpha\n  beta   \n", { targetContent: "  beta", replacementContent: "  BETA" }, "f");
+  assert.equal(spaced.text, "alpha\n  BETA   \n", "trailing whitespace should not block a line match");
+
+  const nbsp = applyEdit("a\u00a0b\n", { targetContent: "a b", replacementContent: "A B" }, "f");
+  assert.equal(nbsp.text, "A B\n", "non-breaking spaces normalize to a plain space");
+
+  const dashed = applyEdit("x\u2014y\n", { targetContent: "x-y", replacementContent: "X-Y" }, "f");
+  assert.equal(dashed.text, "X-Y\n", "typographic dashes normalize to a hyphen");
+
+  assert.throws(
+    () => applyEdit("same\n", { targetContent: "same", replacementContent: "same" }, "f"),
+    /identical/
+  );
+
+  assert.throws(
+    () => applyEdit("a\nb\nc\n", { startLine: 1, endLine: 1, targetContent: "c", replacementContent: "C" }, "f"),
+    /appears at line\(s\) 3/
+  );
+
+  assert.throws(
+    () => applyEdit("alpha\nconst value = 1;\n", { targetContent: "const  value = 1;", replacementContent: "x" }, "f"),
+    /closest lines in the file:\n2\u2192const value = 1;/
+  );
+
+  const applied = "const answer = compute(42);\n";
+  assert.throws(
+    () => applyEdit(applied, { targetContent: "const answer = compute(41);", replacementContent: "const answer = compute(42);" }, "f"),
+    /already appears in the file/
+  );
+
+  const endings = applyEdit("a\r\nb\r\n", { targetContent: "a\r\n", replacementContent: "a\n" }, "f");
+  assert.equal(endings.text, "a\nb\r\n", "an edit that only changes line endings applies to the exact bytes");
+
+  const mixed = applyEdit("one\nTWO\r\nthree\n", {
+    startLine: 2,
+    endLine: 2,
+    targetContent: "TWO",
+    replacementContent: "X\nY",
+  }, "f");
+  assert.equal(mixed.text, "one\nX\r\nY\r\nthree\n", "replacement newlines follow the matched region");
+});
+
 test("unit: stream capture and misc utils", () => {
   const capture = new StreamCapture(10, 10);
   capture.push(Buffer.from("1234567890abcdefghij"));
@@ -126,6 +170,12 @@ test("unit: stream capture and misc utils", () => {
   assert.equal(countLines("a\nb\n"), 2);
   assert.equal(truncateMiddle("x".repeat(100), 30).includes("truncated"), true);
   assert.match(htmlToMarkdown("<html><title>T</title><body><h1>Hi</h1><p>Hello <b>world</b></p><a href='/x'>link</a></body></html>", "https://e.com"), /# Hi/);
+  const plain = htmlToText("<p>Hello <b>world</b></p><script>bad()</script><ul><li>One</li><li>Two</li></ul>");
+  assert.match(plain, /^Hello world/m);
+  assert.match(plain, /- One/);
+  assert.doesNotMatch(plain, /bad\(\)|<p>/);
+  assert.deepEqual(clipLines("aa\nbb\ncc", 5), { text: "aa\nbb", truncated: true });
+  assert.deepEqual(clipLines("short", 10), { text: "short", truncated: false });
 
   const env = buildChildEnv();
   assert.equal(env.HOME, realHomeDir());
@@ -254,6 +304,10 @@ test("unit: apply_patch parses Codex and unified formats and applies hunks", asy
   const fuzzy = applyHunksToText("alpha\n   beta   \ngamma\n", [{ oldLines: ["beta"], newLines: ["BETA"] }], "f");
   assert.equal(fuzzy.text, "alpha\nBETA\ngamma\n");
   assert.equal(fuzzy.fuzzyHunks, 1);
+
+  const lookalike = applyHunksToText("a\n\u201cquoted\u201d\n", [{ oldLines: ['"quoted"'], newLines: ["done"] }], "f");
+  assert.equal(lookalike.text, "a\ndone\n");
+  assert.equal(lookalike.fuzzyHunks, 1);
 
   assert.throws(
     () => applyHunksToText("alpha\n", [{ oldLines: ["missing"], newLines: ["x"] }], "f"),
@@ -388,6 +442,7 @@ test("unit: runJsFallback matches basename globs in nested dirs and reports inva
     fs.mkdirSync(path.join(dir, "project-a", "src"), { recursive: true });
     fs.writeFileSync(path.join(dir, "project-a", "src", "main.ts"), "export const needle = 42;\n");
     fs.writeFileSync(path.join(dir, "project-a", "src", "bundle.min.ts"), "export const needle = 99;\n");
+    fs.writeFileSync(path.join(dir, "project-a", "src", ".hidden.ts"), "export const needle = 7;\n");
 
     const res = runJsFallback({
       root: dir,
@@ -401,7 +456,18 @@ test("unit: runJsFallback matches basename globs in nested dirs and reports inva
     });
     assert.equal(res.engine, "js");
     assert.match(res.output, /main\.ts:1:/);
-    assert.doesNotMatch(res.output, /bundle\.min\.ts/);
+    assert.doesNotMatch(res.output, /bundle\.min\.ts|\.hidden\.ts/);
+
+    const hidden = runJsFallback({
+      root: dir,
+      query: "needle",
+      isRegex: false,
+      caseInsensitive: true,
+      includeHidden: true,
+      maxResults: 10,
+      contextLines: 0,
+    });
+    assert.match(hidden.output, /\.hidden\.ts/);
 
     const policy = new PathPolicy([dir], { denyGlobs: ["project-a/src/bundle.min.ts"] });
     fs.symlinkSync(path.join(dir, "project-a", "src", "bundle.min.ts"), path.join(dir, "linked.ts"));

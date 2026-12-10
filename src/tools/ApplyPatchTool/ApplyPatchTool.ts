@@ -11,7 +11,7 @@ export const ApplyPatchTool = buildTool({
   description: `Applies a multi-file Codex patch or a unified/git text diff.
 Validates every file before writing and rolls back earlier file changes on a commit error.
 Unified diffs require exact line positions and context. Codex hunks try exact context first,
-then tolerate leading and trailing whitespace. Args: Patch, DryRun?.`,
+then tolerate edge whitespace and look-alike quotes, dashes and spaces. Args: Patch, DryRun?.`,
   inputSchema: {
     Patch: z.string().min(1).describe("The patch text: a Codex '*** Begin Patch' envelope or a unified/git diff."),
     DryRun: z.boolean().optional().describe("Validate and report the changes without writing anything."),

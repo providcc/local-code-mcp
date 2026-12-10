@@ -18,6 +18,8 @@ export interface GrepOptions {
   isPathAllowed?: (targetPath: string) => boolean;
   maxResults: number;
   contextLines: number;
+  /** Search dotfiles and dot-directories (default false, matching ripgrep). */
+  includeHidden?: boolean;
 }
 
 export interface GrepResult {
@@ -51,6 +53,10 @@ export function findRipgrep(): string | null {
 
 function selectionArgs(options: GrepOptions): string[] {
   const args = ["--no-config", "--no-follow"];
+  if (options.includeHidden) {
+    args.push("--hidden");
+    for (const dir of VCS_SKIP_DIRS) args.push("--glob", `!**/${dir}/**`);
+  }
   if (options.include) args.push("--glob", options.include);
   if (options.exclude) args.push("--glob", `!${options.exclude}`);
   return args;
@@ -258,10 +264,12 @@ export function runJsFallback(options: GrepOptions): GrepResult {
       skipDirNames: VCS_SKIP_DIRS,
       deadline: Date.now() + 20_000,
       shouldEnterDirectory(entry) {
+        if (!options.includeHidden && entry.name.startsWith(".")) return false;
         return options.isPathAllowed?.(entry.path) ?? true;
       },
       onEntry(entry) {
         if (entry.isDirectory || entry.isSymbolicLink) return;
+        if (!options.includeHidden && entry.name.startsWith(".")) return;
         const rel = entry.relative.split(path.sep).join("/");
         const matchPattern = (pattern: string): boolean =>
           matchGlob(pattern.includes("/") ? rel : entry.name, pattern);

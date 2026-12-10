@@ -10,6 +10,7 @@ import {
   StreamCapture,
   unregisterChildGroup,
 } from "../../utils/shell.js";
+import { truncateMiddle } from "../../utils/text.js";
 
 export const RunPythonTool = buildTool({
   name: "run_python",
@@ -18,7 +19,8 @@ export const RunPythonTool = buildTool({
 stderr and the exit code. De-sandboxed counterpart of client:run_python: full filesystem and
 network access. Stateless: each call starts fresh, cannot read stdin, and the
 working directory defaults to the real user home. Print what you need to observe. A non-zero exit
-code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.`,
+code is a normal result, not a tool failure. Very large streams are returned as head + tail.
+Args: Code, Cwd?, TimeoutMs?, Env?.`,
   inputSchema: {
     Code: z.string().min(1).describe("The Python 3 code to execute. Must be complete and self-contained."),
     Cwd: z.string().optional().describe("Absolute working directory. Defaults to the real user home."),
@@ -75,8 +77,21 @@ code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?.
         stderr.end();
         finish(() => {
           const duration = ((Date.now() - startedAt) / 1000).toFixed(1);
-          const out = stdout.text("stdout");
-          const err = stderr.text("stderr");
+          let out = stdout.text("stdout");
+          let err = stderr.text("stderr");
+          // Keep head + tail of each stream within the model-facing output budget.
+          const budget = Math.max(1000, ctx.config.maxOutputChars - 200);
+          if (out.length + err.length > budget) {
+            if (out.length > 0 && err.length > 0) {
+              const share = Math.floor((budget * out.length) / (out.length + err.length));
+              out = truncateMiddle(out, Math.max(200, share), "stdout");
+              err = truncateMiddle(err, Math.max(200, budget - share), "stderr");
+            } else if (out.length > 0) {
+              out = truncateMiddle(out, budget, "stdout");
+            } else {
+              err = truncateMiddle(err, budget, "stderr");
+            }
+          }
           resolve(
             textResult(
               [

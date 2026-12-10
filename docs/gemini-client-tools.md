@@ -17,19 +17,19 @@ and parameter casing so a task-mode model can call it directly.
 
 | client tool | local-code-mcp | notes |
 | --- | --- | --- |
-| `list_dir` | `list_dir` | |
-| `view_file` | `view_file` | text + images; StartLine/EndLine |
+| `list_dir` | `list_dir` | `Offset`/`MaxEntries` paging |
+| `view_file` | `view_file` | text + images; StartLine/EndLine; PDF extraction hint |
 | `write_to_file` | `write_to_file` | `Overwrite` defaults to false |
-| `replace_file_content` | `replace_file_content` | line range + exact match |
+| `replace_file_content` | `replace_file_content` | line range + exact match with look-alike/whitespace tolerance and miss hints |
 | `multi_replace_file_content` | `multi_replace_file_content` | JSON chunks, atomic |
-| `find_by_name` | `find_by_name` | |
-| `grep_search` | `grep_search` | ripgrep-backed |
+| `find_by_name` | `find_by_name` | bounded output |
+| `grep_search` | `grep_search` | ripgrep-backed; optional hidden files |
 | `find_folders` | — | not needed: full disk access is already granted |
 | `connect_folders` | — | not needed: never ask the user to connect a folder |
-| `run_command` | `run_command` | backgrounding + `command_id` |
+| `run_command` | `run_command` | backgrounding + `command_id`; full log on overflow |
 | `command_status` | `command_status` | incremental output, wait ≤ 45 s |
 | `send_command_input` | `send_command_input` | stdin / terminate |
-| `run_python` | `run_python` | stateless snippet |
+| `run_python` | `run_python` | stateless snippet, bounded head + tail output |
 | `manage_task` | — | use `command_status` / `send_command_input` instead |
 | `paste_to_cursor`, `generate_and_paste`, `close_stream` | — | disabled in the app itself |
 

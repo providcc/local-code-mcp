@@ -133,20 +133,20 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 
 | Tool | What it does |
 | --- | --- |
-| `list_dir` | List a directory (files, dirs, symlinks, sizes). |
-| `view_file` | Read a text file with line numbers, or attach an image (PNG/JPEG/GIF/WebP). `StartLine`/`EndLine` windows. |
+| `list_dir` | List a directory (files, dirs, symlinks, sizes), with `Offset`/`MaxEntries` paging. |
+| `view_file` | Read a text file with line numbers, or attach an image (PNG/JPEG/GIF/WebP). `StartLine`/`EndLine` windows; PDFs get a text-extraction hint. |
 | `write_to_file` | Create a file (parents auto-created) or overwrite with `Overwrite: true`. |
-| `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF and curly quotes. |
+| `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF, look-alike quotes/dashes/spaces and trailing whitespace, and suggests nearby lines on a miss. |
 | `multi_replace_file_content` | Several non-contiguous edits in one atomic write; all chunks validated first. |
-| `apply_patch` | Multi-file Codex or unified/git text patch with validation, optional dry run, and rollback after a commit error. |
-| `find_by_name` | Glob search for files/directories (newest first), with depth and type limits. |
-| `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs. |
+| `apply_patch` | Multi-file Codex or unified/git text patch with validation, optional dry run, fuzzy context and rollback after a commit error. |
+| `find_by_name` | Glob search for files/directories (newest first), with depth, type and result limits. |
+| `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs, optional hidden files and a bounded output. |
 | `lsp` | Query a project's language server for editor navigation and symbol information. |
-| `run_command` | Native shell command with backgrounding, `command_id`, timeout, env, stdin and optional PTY (`Tty`). |
+| `run_command` | Native shell command with backgrounding, `command_id`, timeout, env, stdin and optional PTY (`Tty`); overflowing output is kept in a full log. |
 | `command_status` | Wait (up to 45 s) and read **new** output of a background command. |
 | `send_command_input` | Write stdin to a running command or terminate its process group. |
-| `run_python` | Stateless Python 3 snippet returning stdout/stderr/exit code. |
-| `web_fetch` | Fetch http(s) URLs (including localhost), HTML→Markdown, 15-minute cache. |
+| `run_python` | Stateless Python 3 snippet returning stdout/stderr/exit code, truncated head + tail within the output budget. |
+| `web_fetch` | Fetch http(s) URLs (including localhost) as Markdown, text or HTML, with a per-format 15-minute cache and timeout. |
 
 ### Mapping from Gemini task-mode tools
 
@@ -166,7 +166,9 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | - | `web_fetch` |
 | - | `lsp` |
 
-See [docs/gemini-client-tools.md](docs/gemini-client-tools.md) for the full extracted client-tool inventory.
+See [docs/gemini-client-tools.md](docs/gemini-client-tools.md) for the full extracted client-tool inventory,
+and [docs/opencode-tool-parity.md](docs/opencode-tool-parity.md) for the tool-by-tool comparison with
+OpenCode and the optimizations adopted from it.
 
 ### Task interaction pattern
 
@@ -181,12 +183,14 @@ send_command_input { CommandId: "cmd-3", Input: "q\n", WaitMs: 1000 }
 send_command_input { CommandId: "cmd-3", Terminate: true, WaitMs: 1000 }
 ```
 
-Output is kept in a bounded in-memory window; when it overflows, older text is spilled to a log
-file in the session output directory and the path is reported.
+Output is kept in a bounded in-memory window. A synchronous result larger than the inline budget
+returns head + tail and writes the complete log to the session output directory; for background
+commands, older text that overflows the window is spilled to the same kind of log. The path is
+reported in the result.
 
 ### Language server queries
 
-`lsp` uses the operation names from the [OpenCode LSP tool](https://github.com/anomalyco/opencode/blob/dev/packages/opencode/src/tool/lsp.ts).
+`lsp` uses the nine navigation operation names from OpenCode's editor integration.
 It uses installed executables discovered on the login shell's `PATH` and starts them on the
 first query. A server is reused for its workspace and receives the latest on-disk document
 contents before each query. The MCP server shuts down its language servers when it exits.

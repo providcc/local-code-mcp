@@ -60,6 +60,12 @@ ${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, 
       );
     }
 
+    if (buffer.subarray(0, 5).toString("ascii") === "%PDF-") {
+      return errorResult(
+        `${filePath} is a PDF (${formatBytes(stat.size)}). PDF rendering is not supported; extract text with run_command, e.g. 'pdftotext file.pdf -' (install poppler if needed).`
+      );
+    }
+
     if (looksBinary(buffer)) {
       return errorResult(`${filePath} appears to be a binary file (${formatBytes(stat.size)}). Use run_command with a decoder if you need its contents.`);
     }
@@ -96,7 +102,7 @@ ${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, 
       remaining -= cost;
     }
 
-    const windowEnd = start + out.length - 1;
+    const windowEnd = Math.max(start, start + out.length - 1);
     const notes: string[] = [];
     if (windowEnd < end) {
       notes.push(`... [showing lines ${start}-${windowEnd} of ${end} requested; NextStartLine=${windowEnd + 1}]`);

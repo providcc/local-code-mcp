@@ -267,6 +267,18 @@ test("mcp: file tools round-trip (list, write, view, edit, multi-edit)", async (
 
     const listing = await server.callTool("list_dir", { DirectoryPath: dir });
     assert.match(textOf(listing), /notes\.txt/);
+
+    const paged = path.join(dir, "paged");
+    fs.mkdirSync(paged);
+    for (const name of ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]) {
+      fs.writeFileSync(path.join(paged, name), name);
+    }
+    const page = await server.callTool("list_dir", { DirectoryPath: paged, Offset: 3, MaxEntries: 2 });
+    assert.match(textOf(page), /showing 3-4/);
+    assert.match(textOf(page), /NextOffset=5/);
+    const beyond = await server.callTool("list_dir", { DirectoryPath: paged, Offset: 99 });
+    assert.equal(beyond.isError, true);
+    assert.match(textOf(beyond), /beyond the end/);
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -362,6 +374,15 @@ test("mcp: command execution, background status, stdin and task management", asy
 
     const badPython = await server.callTool("run_python", { Code: "raise SystemExit(7)" });
     assert.match(textOf(badPython), /exit_code: 7/);
+
+    const bigPython = await server.callTool("run_python", {
+      Code: "print('P_HEAD'); print('y' * 50000); print('P_TAIL')",
+    });
+    const bigPythonText = textOf(bigPython);
+    assert.match(bigPythonText, /P_HEAD/);
+    assert.match(bigPythonText, /P_TAIL/);
+    assert.match(bigPythonText, /stdout truncated/);
+    assert.ok(bigPythonText.length < 45_000, `run_python output should be bounded, got ${bigPythonText.length}`);
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -399,6 +420,32 @@ test("mcp: web_fetch against a local HTTP server (with cache) and completed comm
     assert.match(textOf(cachedPage), /\(cached\)/);
     assert.equal(hits, 1);
 
+    const rawHtml = await server.callTool("web_fetch", {
+      Url: `http://127.0.0.1:${port}/html`,
+      Format: "html",
+      NoCache: true,
+    });
+    assert.match(textOf(rawHtml), /<h1>Hello<\/h1>/);
+    const plainText = await server.callTool("web_fetch", {
+      Url: `http://127.0.0.1:${port}/html`,
+      Format: "text",
+      NoCache: true,
+    });
+    assert.match(textOf(plainText), /Hello/);
+    assert.doesNotMatch(textOf(plainText), /# Hello|<h1>/);
+    assert.equal(hits, 3);
+    const withFragment = await server.callTool("web_fetch", {
+      Url: `http://127.0.0.1:${port}/html#section`,
+    });
+    assert.match(textOf(withFragment), /\(cached\)/);
+    assert.equal(hits, 3, "fragments should not create separate cache entries");
+
+    const credentials = await server.callTool("web_fetch", {
+      Url: `http://user:pass@127.0.0.1:${port}/html`,
+    });
+    assert.equal(credentials.isError, true);
+    assert.match(textOf(credentials), /credentials/);
+
     const json = await server.callTool("web_fetch", { Url: `http://127.0.0.1:${port}/json` });
     assert.match(textOf(json), /"answer":\s*42/);
 
@@ -424,6 +471,31 @@ test("mcp: web_fetch against a local HTTP server (with cache) and completed comm
     await server.close();
     await restricted.close();
     await new Promise((resolve) => httpServer.close(resolve));
+  }
+});
+
+test("mcp: a synchronous output overflow keeps the full log on disk", async () => {
+  const outputDir = makeTempDir("local-code-mcp-spill-");
+  const server = startServer({ args: ["--max-output", "1200", "--output-dir", outputDir, "--no-login-shell-env"] });
+  try {
+    await server.initialize();
+    const result = await server.callTool("run_command", {
+      CommandLine: "python3 -c \"print('HEAD_MARKER'); print('x' * 30000); print('TAIL_MARKER')\"",
+      WaitMsBeforeAsync: 10_000,
+    });
+    const text = textOf(result);
+    assert.match(text, /HEAD_MARKER/);
+    assert.match(text, /TAIL_MARKER/);
+    assert.match(text, /truncated/);
+    const spillPath = text.match(/spilled to (.+?)\]/)?.[1];
+    assert.ok(spillPath, `spill path missing in: ${text}`);
+    const full = fs.readFileSync(spillPath, "utf8");
+    assert.match(full, /HEAD_MARKER/);
+    assert.match(full, /TAIL_MARKER/);
+    assert.ok(full.length > 30_000, `expected the full log, got ${full.length} chars`);
+  } finally {
+    await server.close();
+    fs.rmSync(outputDir, { recursive: true, force: true });
   }
 });
 

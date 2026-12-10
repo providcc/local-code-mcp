@@ -264,6 +264,7 @@ export class TaskManager {
     const full = record.output;
     record.readCursor = record.totalChars;
     const truncated = full.length > maxChars || record.startChar > 0;
+    if (full.length > maxChars) this.spillFullOutput(record, full);
     let slice = full.length > maxChars ? truncateMiddle(full, maxChars, "output") : full;
     if (record.startChar > 0) {
       const spillNote = record.spillPath ? ` (see ${record.spillPath})` : "";
@@ -279,6 +280,23 @@ export class TaskManager {
     const needle = filter.toLowerCase();
     const matched = text.split(/\r?\n/).filter((line) => line.toLowerCase().includes(needle));
     return matched.length > 0 ? matched.join("\n") : `(no lines matching "${filter}")`;
+  }
+
+  /**
+   * Preserve output that a synchronous read would otherwise discard when it
+   * exceeds the inline budget. The spill file then holds the full output,
+   * mirroring OpenCode's `fullOutputPath`.
+   */
+  private spillFullOutput(record: TaskRecord, text: string): void {
+    const target = record.spillPath ?? path.join(this.outputDir, `${record.id}.log`);
+    try {
+      fs.mkdirSync(this.outputDir, { recursive: true, mode: 0o700 });
+      fs.appendFileSync(target, text, { mode: 0o600 });
+      record.spillBytes += Buffer.byteLength(text, "utf8");
+      record.spillPath = target;
+    } catch {
+      // Best effort: the truncated preview is still returned.
+    }
   }
 
   private buildReadResult(record: TaskRecord, text: string, truncated: boolean): TaskReadResult {

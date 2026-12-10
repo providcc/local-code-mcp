@@ -4,21 +4,32 @@ import fs from "node:fs";
 import path from "node:path";
 import { formatBytes } from "../../utils/file.js";
 
-const MAX_ENTRIES = 1000;
+const DEFAULT_ENTRIES = 1000;
+const MAX_ENTRIES = 10_000;
 
 export const ListDirTool = buildTool({
   name: "list_dir",
   title: "List directory",
   description: `Lists the contents of a directory: files, subdirectories and symlinks with sizes.
-The path may contain ~, $HOME or other environment variables; they are expanded.
-Args: DirectoryPath.`,
+The path may contain ~, $HOME or other environment variables; they are expanded. Entries are
+sorted directories-first, then by name. Large directories are paged: pass Offset (1-based) and
+MaxEntries; the footer gives the NextOffset when more entries remain.
+Args: DirectoryPath, Offset?, MaxEntries?.`,
   inputSchema: {
     DirectoryPath: z
       .string()
       .min(1)
       .describe("The absolute path of the directory to list. May contain environment variables such as $HOME."),
+    Offset: z.number().int().min(1).optional().describe("Entry to start from, 1-based. Default 1."),
+    MaxEntries: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_ENTRIES)
+      .optional()
+      .describe(`Maximum entries to return (default ${DEFAULT_ENTRIES}, max ${MAX_ENTRIES}).`),
   },
-  async call({ DirectoryPath }, ctx) {
+  async call({ DirectoryPath, Offset, MaxEntries }, ctx) {
     await ctx.ensureShellEnvForPath(DirectoryPath);
     const dir = ctx.policy.resolve(DirectoryPath, { mustExist: true });
     const stat = fs.statSync(dir);
@@ -41,7 +52,13 @@ Args: DirectoryPath.`,
       return aDir - bDir || a.name.localeCompare(b.name);
     });
 
-    const shown = entries.slice(0, MAX_ENTRIES);
+    const total = entries.length;
+    const offset = Offset ?? 1;
+    if (total > 0 && offset > total) {
+      return errorResult(`Offset ${offset} is beyond the end of ${dir} (${total} entries).`);
+    }
+    const limit = MaxEntries ?? DEFAULT_ENTRIES;
+    const shown = entries.slice(offset - 1, offset - 1 + limit);
     const lines = shown.map((entry) => {
       const full = path.join(dir, entry.name);
       let kind = "FILE";
@@ -62,9 +79,11 @@ Args: DirectoryPath.`,
       return `${kind} ${entry.name}${entry.isDirectory() ? "/" : ""}${link}${size ? `  ${size}` : ""}`;
     });
 
-    const header = `${dir} (${entries.length} entr${entries.length === 1 ? "y" : "ies"})`;
+    const range = shown.length > 0 ? `, showing ${offset}-${offset + shown.length - 1}` : "";
+    const header = `${dir} (${total} entr${total === 1 ? "y" : "ies"}${range})`;
+    const nextOffset = offset + shown.length;
     const truncated =
-      entries.length > shown.length ? `\n... ${entries.length - shown.length} more entries not shown (narrow the path).` : "";
+      nextOffset <= total ? `\n... more entries available; NextOffset=${nextOffset}.` : "";
     return textResult([header, ...lines].join("\n") + truncated);
   },
 });

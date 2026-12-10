@@ -9,6 +9,8 @@
  * Every file is applied in memory first; nothing is written unless the whole patch succeeds.
  */
 
+import { normalizeLookalikes } from "../shared/editUtils.js";
+
 export interface PatchHunk {
   /** Optional "@@ ..." section hint. */
   header?: string;
@@ -330,15 +332,19 @@ function parseUnifiedDiff(lines: string[], start: number): PatchFileChange[] {
   return files;
 }
 
+type MatchMode = "exact" | "trim-end" | "trim" | "normalized";
+
 interface LocatedHunk {
   index: number;
-  fuzzy: "exact" | "trim-end" | "trim";
+  fuzzy: MatchMode;
 }
 
-function lineMatches(candidate: string, expected: string, mode: "exact" | "trim-end" | "trim"): boolean {
+function lineMatches(candidate: string, expected: string, mode: MatchMode): boolean {
   if (mode === "exact") return candidate === expected;
   if (mode === "trim-end") return candidate.trimEnd() === expected.trimEnd();
-  return candidate.trim() === expected.trim();
+  if (mode === "trim") return candidate.trim() === expected.trim();
+  // Last tier: ignore look-alike quotes, dashes and spaces as well as edge whitespace.
+  return normalizeLookalikes(candidate.trim()) === normalizeLookalikes(expected.trim());
 }
 
 function locateHunk(
@@ -354,7 +360,7 @@ function locateHunk(
   const maxStart = lines.length - oldLines.length;
   if (maxStart < searchFrom) return undefined;
 
-  for (const mode of ["exact", "trim-end", "trim"] as const) {
+  for (const mode of ["exact", "trim-end", "trim", "normalized"] as const) {
     for (let index = endOfFile ? maxStart : searchFrom; index <= maxStart; index++) {
       if (oldLines.every((line, offset) => lineMatches(lines[index + offset]!, line, mode))) {
         return { index, fuzzy: mode };

@@ -11,7 +11,8 @@ network and process access. This is the de-sandboxed counterpart of
 client:run_command - prefer it for builds, tests, git, package managers and any command the
 sandboxed tool blocks.
 The command waits WaitMsBeforeAsync (max 10000) for completion:
-- if it finishes in time, the output (head + tail if large) and exit code are returned;
+- if it finishes in time, the output (head + tail if large, with the full log saved to disk) and
+  exit code are returned;
 - otherwise a command_id is returned: poll with command_status, write stdin or terminate with
   send_command_input.
 Set TimeoutMs to enforce a hard timeout (the process group is killed).

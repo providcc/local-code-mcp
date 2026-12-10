@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_LIMITS } from "../../constants/version.js";
 import { grepSearch } from "../../utils/grep.js";
+import { clipLines } from "../../utils/text.js";
 
 export const GrepSearchTool = buildTool({
   name: "grep_search",
@@ -11,8 +12,10 @@ export const GrepSearchTool = buildTool({
   description: `Searches file contents for text or a regular expression and returns filename, line number and
 matching lines in a directory or file. Uses
 ripgrep when available (respects .gitignore, skips hidden files), otherwise a built-in scanner.
-CaseInsensitive defaults to true, IsRegex to false. Results are capped (default ${DEFAULT_LIMITS.grepLimit}).
-Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePattern?, MaxResults?, ContextLines?.`,
+CaseInsensitive defaults to true, IsRegex to false. Hidden files are skipped unless IncludeHidden
+is true. Results are capped (default ${DEFAULT_LIMITS.grepLimit}) and clipped to the output budget.
+Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePattern?, MaxResults?,
+ContextLines?, IncludeHidden?.`,
   inputSchema: {
     SearchPath: z
       .string()
@@ -34,8 +37,12 @@ Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePat
       .optional()
       .describe(`Maximum matching lines (default ${DEFAULT_LIMITS.grepLimit}, max ${DEFAULT_LIMITS.grepMaxLimit}).`),
     ContextLines: z.number().int().min(0).max(10).optional().describe("Lines of context around each match. Default 0."),
+    IncludeHidden: z.boolean().optional().describe("Search dotfiles and dot-directories. Default false."),
   },
-  async call({ SearchPath, Query, CaseInsensitive, IsRegex, IncludePattern, ExcludePattern, MaxResults, ContextLines }, ctx) {
+  async call(
+    { SearchPath, Query, CaseInsensitive, IsRegex, IncludePattern, ExcludePattern, MaxResults, ContextLines, IncludeHidden },
+    ctx
+  ) {
     await ctx.ensureShellEnv();
     const root = ctx.policy.resolve(SearchPath, { mustExist: true });
     const stat = fs.statSync(root);
@@ -53,6 +60,7 @@ Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePat
       ...(restricted ? { isPathAllowed: (p: string) => ctx.policy.isSearchPathAllowed(p) } : {}),
       maxResults: MaxResults ?? DEFAULT_LIMITS.grepLimit,
       contextLines: ContextLines ?? 0,
+      includeHidden: IncludeHidden ?? false,
     });
 
     if (result.note === "rg-error") {
@@ -67,7 +75,10 @@ Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePat
       `engine: ${result.engine}${result.note ? ` (${result.note})` : ""}`,
     ].join("\n");
     if (!result.output) return textResult(header);
-    const footer = result.truncated ? "\n... [results truncated; narrow the query, path or use MaxResults]" : "";
-    return textResult(`${header}\n${result.output}${footer}`);
+    const footerNote = "\n... [results truncated; narrow the query, path or use MaxResults]";
+    const budget = Math.max(1000, ctx.config.maxOutputChars - header.length - footerNote.length - 2);
+    const clipped = clipLines(result.output, budget);
+    const truncated = clipped.truncated || result.truncated;
+    return textResult(`${header}\n${clipped.text}${truncated ? footerNote : ""}`);
   },
 });

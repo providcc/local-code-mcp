@@ -23,6 +23,18 @@ export function truncateMiddle(text: string, maxChars: number, label = "output")
   return `${text.slice(0, edge)}\n... [${label} truncated: ${omitted} chars omitted] ...\n${text.slice(-edge)}`;
 }
 
+/**
+ * Clip text to a character budget on a line boundary, keeping at least one
+ * line. Used by search tools so one verbose result cannot consume the whole
+ * model context.
+ */
+export function clipLines(text: string, maxChars: number): { text: string; truncated: boolean } {
+  if (text.length <= maxChars) return { text, truncated: false };
+  let end = text.lastIndexOf("\n", maxChars);
+  if (end <= 0) end = maxChars;
+  return { text: text.slice(0, end), truncated: true };
+}
+
 export function truncateOneLine(text: string, max = 140): string {
   const single = text.replace(/\s+/g, " ").trim();
   return single.length <= max ? single : `${single.slice(0, max - 3)}...`;
@@ -54,6 +66,21 @@ export function decodeEntities(input: string): string {
     }
     return match;
   });
+}
+
+/** Dependency-free HTML -> readable plain text conversion for WebFetch. */
+export function htmlToText(html: string): string {
+  const text = html
+    .replace(/<(script|style|noscript|template|svg)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|section|article|header|footer|li|tr|h[1-6]|blockquote|pre)>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "- ")
+    .replace(/<[^>]+>/g, "");
+  return decodeEntities(text)
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 /** Dependency-free HTML -> readable Markdown conversion for WebFetch. */

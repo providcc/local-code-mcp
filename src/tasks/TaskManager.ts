@@ -138,8 +138,84 @@ export class TaskManager {
     // side stays on pipes (macOS `script` refuses non-tty stdout).
     const useTty = options.tty === true && process.platform !== "win32";
     const binary = useTty ? this.config.pythonPath : this.config.shell;
-    const ptyRunner =
-      "import os,pty,sys; s=pty.spawn(sys.argv[1:]); sys.exit(os.WEXITSTATUS(s) if os.WIFEXITED(s) else (128+os.WTERMSIG(s) if os.WIFSIGNALED(s) else 1))";
+    // Use pty.fork() directly so SIGTERM/SIGINT can be forwarded to the PTY
+    // child's own process group (pty.fork calls setsid, detaching it from ours).
+    const ptyRunner = [
+      "import errno,os,pty,select,signal,sys,time",
+      "pid,fd=pty.fork()",
+      "if pid==0:",
+      "  try:",
+      "    os.execvp(sys.argv[1],sys.argv[1:])",
+      "  except OSError as e:",
+      "    sys.stderr.write(f'{e}\\n')",
+      "    os._exit(127)",
+      "def _exit_code(s):",
+      "  return os.WEXITSTATUS(s) if os.WIFEXITED(s) else (128+os.WTERMSIG(s) if os.WIFSIGNALED(s) else 1)",
+      "def _write_all(target,data):",
+      "  while data:",
+      "    n=os.write(target,data)",
+      "    data=data[n:]",
+      "def _stop(signum,_frame):",
+      "  try:",
+      "    os.killpg(pid,signal.SIGTERM)",
+      "  except OSError:",
+      "    pass",
+      "  end=time.monotonic()+0.25",
+      "  while time.monotonic()<end:",
+      "    try:",
+      "      wpid,s=os.waitpid(pid,os.WNOHANG)",
+      "      if wpid==pid:",
+      "        os._exit(_exit_code(s))",
+      "    except ChildProcessError:",
+      "      os._exit(128+signum)",
+      "    time.sleep(0.02)",
+      "  try:",
+      "    os.killpg(pid,signal.SIGKILL)",
+      "  except OSError:",
+      "    pass",
+      "  try:",
+      "    os.waitpid(pid,0)",
+      "  except ChildProcessError:",
+      "    pass",
+      "  os._exit(128+signum)",
+      "signal.signal(signal.SIGTERM,_stop)",
+      "signal.signal(signal.SIGINT,_stop)",
+      "sin,sout,sin_open=sys.stdin.fileno(),sys.stdout.fileno(),True",
+      "while True:",
+      "  rfds=[fd]+([sin] if sin_open else [])",
+      "  try:",
+      "    r,_,_=select.select(rfds,[],[])",
+      "  except InterruptedError:",
+      "    continue",
+      "  if fd in r:",
+      "    try:",
+      "      data=os.read(fd,4096)",
+      "    except OSError as e:",
+      "      if e.errno==errno.EIO:",
+      "        break",
+      "      raise",
+      "    if not data:",
+      "      break",
+      "    try:",
+      "      _write_all(sout,data)",
+      "    except OSError:",
+      "      break",
+      "  if sin_open and sin in r:",
+      "    data=os.read(sin,4096)",
+      "    if not data:",
+      "      sin_open=False",
+      "    else:",
+      "      try:",
+      "        _write_all(fd,data)",
+      "      except OSError:",
+      "        sin_open=False",
+      "try:",
+      "  os.close(fd)",
+      "except OSError:",
+      "  pass",
+      "_,s=os.waitpid(pid,0)",
+      "sys.exit(_exit_code(s))",
+    ].join("\n");
     const child = spawn(
       binary,
       useTty ? ["-c", ptyRunner, this.config.shell, ...invocation.args] : invocation.args,
@@ -264,7 +340,7 @@ export class TaskManager {
     const full = record.output;
     record.readCursor = record.totalChars;
     const truncated = full.length > maxChars || record.startChar > 0;
-    if (full.length > maxChars) this.spillFullOutput(record, full);
+    if (truncated) this.spillFullOutput(record, full);
     let slice = full.length > maxChars ? truncateMiddle(full, maxChars, "output") : full;
     if (record.startChar > 0) {
       const spillNote = record.spillPath ? ` (see ${record.spillPath})` : "";

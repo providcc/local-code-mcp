@@ -5,6 +5,7 @@ import { ToolUseContext } from "../context/runtime.js";
 import { createMcpServer } from "../server/mcpServer.js";
 
 export async function runCli(argv: string[] = process.argv.slice(2)): Promise<void> {
+  const startedAt = Date.now();
   if (argv.includes("-h") || argv.includes("--help")) {
     process.stdout.write(HELP_TEXT);
     return;
@@ -48,6 +49,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<vo
   await server.connect(transport);
   ctx.logger.info("stdio server ready", {
     version: VERSION,
+    startupMs: Date.now() - startedAt,
     roots: ctx.policy.roots.join(","),
     autoApprove: ctx.config.autoApprove,
   });

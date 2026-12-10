@@ -254,7 +254,7 @@ export function applyEdit(text: string, edit: TextEdit, filePath: string): { tex
     throw new EditError("No changes to apply: TargetContent and ReplacementContent are identical.");
   }
   const offsets = lineStartOffsets(text);
-  const totalLines = offsets.length;
+  const totalLines = text.endsWith("\n") && offsets.length > 1 ? offsets.length - 1 : offsets.length;
   const startLine = edit.startLine ?? 1;
   const endLine = edit.endLine ?? totalLines;
   if (startLine < 1 || startLine > totalLines) {

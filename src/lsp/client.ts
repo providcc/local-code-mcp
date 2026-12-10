@@ -172,7 +172,7 @@ export class LspClient {
 
   async syncDocument(uri: string, languageId: string, text: string, end: Position): Promise<void> {
     const sync = this.capabilities?.textDocumentSync;
-    if (!sync || (typeof sync === "object" && !sync.openClose)) return;
+    if (!sync || (typeof sync === "object" && (sync.openClose === false || (!sync.openClose && !sync.change)))) return;
     const change = typeof sync === "number" ? sync : sync.change;
     const digest = createHash("sha256").update(text).digest("hex");
     const previous = this.documents.get(uri);

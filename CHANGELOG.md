@@ -4,6 +4,33 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.5.1] - 2026-12-10
+
+### Fixed
+
+- Gemini App startup timeouts: Gemini allows about 5 seconds for the MCP handshake, while
+  `npx -y local-code-mcp@latest` spends 3-6 seconds checking the npm registry. The Gemini setup
+  instructions now install the package once and use the absolute binary path, with
+  `npx --prefer-offline` documented as the no-install alternative.
+- `run_command` PTY mode now uses `pty.fork()` directly and forwards `SIGTERM`/`SIGINT` (with
+  `SIGKILL` escalation) to the PTY child's process group so commands that ignore `SIGHUP` cannot
+  survive timeouts, termination, or server shutdown.
+- `grep_search` tracks ripgrep subprocesses in the server's child process group registry and
+  enforces a 30-second timeout so searches on huge or slow trees cannot hang or leak.
+- `list_dir` enforces `maxOutputChars` and advances `NextOffset` to the first unshown entry.
+- `globToRegExp` treats unbalanced `{` and empty `[]` as literals instead of throwing `SyntaxError`.
+- `replace_file_content` / `multi_replace_file_content` exclude the phantom trailing line after a
+  final newline from line-range validation, matching `view_file`.
+- `lsp` synchronizes documents when a server reports object `textDocumentSync` with `change` set
+  and `openClose` omitted, and maps additional common extensions (`rb`, `sh`, `kt`, `cs`, `yml`, `md`).
+- `TaskManager.readCompleted()` appends the final retained output to the spill log whenever earlier
+  output had already spilled, keeping the on-disk log complete.
+
+### Changed
+
+- The `stdio server ready` log line includes `startupMs`, so npm/npx latency can be distinguished
+  from server startup latency.
+
 ## [1.5.0] - 2026-12-10
 
 ### Added

@@ -41,16 +41,26 @@ for restricted HTTP requests, and `vscode-languageserver-protocol` for editor na
 ## Install
 
 ```bash
-# run without installing (recommended for MCP clients)
-npx -y local-code-mcp@latest
+# install once (recommended, fastest startup)
+npm install -g local-code-mcp@latest
 
-# or install globally
-npm install -g local-code-mcp
+# or run without installing
+npx --prefer-offline -y local-code-mcp@latest
 ```
 
 Requires Node.js >= 20.
 
 ### Gemini App (Task mode)
+
+Gemini allows about **5 seconds** for an MCP server to complete its startup handshake.
+`npx ...@latest` asks the npm registry for the newest version on every launch; that check alone
+can take 3-6 seconds and make Gemini report a startup timeout. Install the package once and point
+Gemini at the binary instead:
+
+```bash
+npm install -g local-code-mcp@latest
+which local-code-mcp      # e.g. /opt/homebrew/bin/local-code-mcp
+```
 
 Open **Connect to MCP server → Local MCP** and fill in:
 
@@ -58,12 +68,14 @@ Open **Connect to MCP server → Local MCP** and fill in:
 | --- | --- |
 | **Name** | `local-code-mcp` |
 | **Description** | `De-sandboxed coding tools: full file access, shell, background tasks, Python, web fetch` |
-| **Command** | `npx -y local-code-mcp@latest --auto-approve` |
+| **Command** | `/opt/homebrew/bin/local-code-mcp --auto-approve` (use your `which` path) |
 | **Allow full file access** | ✅ checked |
 
 Then use it in **Task mode**, or mention it with `@` in a chat. The optional `--auto-approve`
-flag preserves the legacy permissive approval hints for trusted setups. If the app cannot find
-`npx`, run `which npx` in Terminal and use that absolute path in the command.
+flag preserves the legacy permissive approval hints for trusted setups. If you prefer not to
+install globally, `npx --prefer-offline -y local-code-mcp@latest --auto-approve` skips the
+registry check after the first download. Update an existing global install with
+`npm install -g local-code-mcp@latest` and restart the app.
 
 ### Other MCP clients (MUSE, Antigravity-style agents, desktop hosts, SDKs)
 
@@ -350,6 +362,12 @@ tools.
 **How does my client decide which calls to approve?** The server advertises per-tool MCP hints.
 Clients apply their own approval rules. To restore legacy permissive hints for a trusted setup,
 pass `--auto-approve` or set `LOCAL_CODE_MCP_AUTO_APPROVE=true`.
+
+**Gemini says it timed out waiting for the MCP server handshake.** Gemini allows about 5 seconds.
+`npx ...@latest` adds an npm registry check to every launch, which can exceed that window. Install
+globally (`npm install -g local-code-mcp@latest`) and use the absolute path from
+`which local-code-mcp` as the Command, or add `--prefer-offline` to the npx command. The server's
+`stdio server ready` log line reports `startupMs` after a successful handshake.
 
 **Is it safe?** It is as powerful as your terminal. See [SECURITY.md](SECURITY.md).
 

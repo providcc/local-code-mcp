@@ -491,3 +491,17 @@ test("unit: runJsFallback matches basename globs in nested dirs and reports inva
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("unit: globToRegExp tolerates unbalanced braces/brackets and applyEdit excludes phantom trailing line", () => {
+  assert.equal(matchGlob("foo{bar.txt", "foo{bar.*"), true);
+  assert.equal(matchGlob("foo}bar.txt", "foo}bar.*"), true);
+  assert.equal(matchGlob("a[].txt", "a[].txt"), true);
+  assert.equal(matchGlob("a[b.txt", "a[b.txt"), true);
+
+  const edit = applyEdit("one\ntwo\n", { targetContent: "two", replacementContent: "TWO" }, "f");
+  assert.equal(edit.result.rangeEndLine, 2);
+  assert.throws(
+    () => applyEdit("one\ntwo\n", { startLine: 1, endLine: 3, targetContent: "two", replacementContent: "TWO" }, "f"),
+    /EndLine 3 is out of range \(file has 2 lines\)/
+  );
+});

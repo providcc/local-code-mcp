@@ -752,10 +752,22 @@ test("mcp: PTY forwards input and stops on termination, timeout, and server shut
     const server = startServer({ args: ["--no-login-shell-env"] });
     const getId = (text) => text.match(/command_id: (cmd-\d+)/)?.[1];
     const waitForExit = async (pid) => {
-      let state;
+      const numericPid = Number(pid);
+      let state = "";
       for (let attempt = 0; attempt < 40; attempt++) {
-        state = spawnSync("ps", ["-p", pid, "-o", "stat="], { encoding: "utf8" }).stdout.trim();
-        if (state === "" || state.startsWith("Z")) return;
+        const probe = spawnSync("ps", ["-p", pid, "-o", "stat="], { encoding: "utf8" });
+        if (!probe.error && probe.status === 0 && typeof probe.stdout === "string") {
+          state = probe.stdout.trim();
+          if (state === "" || state.startsWith("Z")) return;
+        } else {
+          try {
+            process.kill(numericPid, 0);
+            state = "alive";
+          } catch (err) {
+            if (err && err.code === "ESRCH") return;
+            state = err ? String(err.code || err.message) : "unknown";
+          }
+        }
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.fail(`PTY child ${pid} still running in state ${state}`);
@@ -772,8 +784,9 @@ test("mcp: PTY forwards input and stops on termination, timeout, and server shut
       assert.match(input, /received: sample/);
       assert.match(input, /exit_code: 0/);
 
+      // Ignore SIGHUP to ensure the PTY runner actively signals the child's process group.
       const timeout = textOf(await server.callTool("run_command", {
-        CommandLine: "echo worker=$$; exec sleep 5", Tty: true, TimeoutMs: 500,
+        CommandLine: "trap '' HUP; echo worker=$$; exec sleep 5", Tty: true, TimeoutMs: 500,
       }));
       assert.match(timeout, /timeout after 500ms/);
       const timedWorker = timeout.match(/worker=(\d+)/)?.[1];
@@ -782,7 +795,7 @@ test("mcp: PTY forwards input and stops on termination, timeout, and server shut
 
       for (const stop of ["terminate", "close"]) {
         const waiting = textOf(await server.callTool("run_command", {
-          CommandLine: "echo worker=$$; exec sleep 5", Tty: true, WaitMsBeforeAsync: 250,
+          CommandLine: "trap '' HUP; echo worker=$$; exec sleep 5", Tty: true, WaitMsBeforeAsync: 250,
         }));
         const worker = waiting.match(/worker=(\d+)/)?.[1];
         assert.ok(worker);
@@ -891,5 +904,26 @@ test("mcp: lsp supports navigation, synchronizes edits, filters paths and restar
     if (server.child.exitCode === null && server.child.signalCode === null) await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("mcp: list_dir enforces maxOutputChars budget and advances NextOffset", async () => {
+  const dir = makeTempDir();
+  for (let i = 0; i < 60; i++) {
+    fs.writeFileSync(path.join(dir, `entry-${String(i).padStart(2, "0")}-${"x".repeat(30)}.txt`), "a");
+  }
+  const server = startServer({ args: ["--root", dir, "--max-output", "1000", "--no-login-shell-env"] });
+  try {
+    await server.initialize();
+    const first = textOf(await server.callTool("list_dir", { DirectoryPath: dir }));
+    const nextMatch = first.match(/NextOffset=(\d+)/);
+    assert.ok(nextMatch, `expected NextOffset in: ${first}`);
+    const nextOffset = Number(nextMatch[1]);
+    assert.ok(nextOffset > 1 && nextOffset < 60, `unexpected NextOffset=${nextOffset}`);
+    const second = textOf(await server.callTool("list_dir", { DirectoryPath: dir, Offset: nextOffset }));
+    assert.match(second, new RegExp(`showing ${nextOffset}-`));
+  } finally {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -2,11 +2,20 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { augmentPath, buildChildEnv, getLoginShellEnv } from "./shell.js";
+import {
+  augmentPath,
+  buildChildEnv,
+  getLoginShellEnv,
+  killProcessGroup,
+  registerChildGroup,
+  unregisterChildGroup,
+} from "./shell.js";
 import { decodeText, looksBinary } from "./file.js";
 import { matchGlob } from "./glob.js";
 import { walkDirectory } from "./walk.js";
 import { VCS_SKIP_DIRS } from "../constants/version.js";
+
+const RG_TIMEOUT_MS = 30_000;
 
 export interface GrepOptions {
   root: string;
@@ -72,7 +81,8 @@ async function runRipgrep(
   binary: string,
   options: GrepOptions,
   paths = [options.root],
-  lineCap = outputLineCap(options)
+  lineCap = outputLineCap(options),
+  deadline = Date.now() + RG_TIMEOUT_MS
 ): Promise<GrepResult> {
   const args = [
     ...selectionArgs(options),
@@ -92,13 +102,32 @@ async function runRipgrep(
   args.push("-e", options.query, "--", ...paths);
 
   return await new Promise<GrepResult>((resolve, reject) => {
-    const child = spawn(binary, args, { env: buildChildEnv() });
+    const child = spawn(binary, args, {
+      env: buildChildEnv(),
+      detached: process.platform !== "win32",
+    });
+    registerChildGroup(child.pid);
     const decoder = new StringDecoder("utf8");
     let out = "";
     let err = "";
     let newlineCount = 0;
     let truncated = false;
+    let timedOut = false;
     const cap = 8 * 1024 * 1024;
+    const remainingMs = Math.max(1, deadline - Date.now());
+    const timer = setTimeout(() => {
+      timedOut = true;
+      truncated = true;
+      if (child.pid) void killProcessGroup(child.pid, 500);
+      else child.kill("SIGTERM");
+    }, remainingMs);
+    timer.unref?.();
+
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      unregisterChildGroup(child.pid);
+    };
+
     child.stdout.on("data", (chunk: Buffer) => {
       if (truncated) return;
       const text = decoder.write(chunk);
@@ -109,14 +138,19 @@ async function runRipgrep(
       if (out.length > cap || newlineCount > lineCap) {
         truncated = true;
         if (out.length > cap) out = out.slice(0, cap);
-        child.kill("SIGTERM");
+        if (child.pid) void killProcessGroup(child.pid, 500);
+        else child.kill("SIGTERM");
       }
     });
     child.stderr.on("data", (chunk: Buffer) => {
       if (err.length < 64 * 1024) err += chunk.toString("utf8");
     });
-    child.on("error", reject);
+    child.on("error", (error) => {
+      cleanup();
+      reject(error);
+    });
     child.on("close", (code) => {
+      cleanup();
       out += decoder.end();
       if (code === 2 && !truncated) {
         resolve({ output: err.trim() || "ripgrep failed.", engine: "rg", truncated: false, note: "rg-error" });
@@ -128,6 +162,7 @@ async function runRipgrep(
         output: kept.join("\n"),
         engine: "rg",
         truncated: truncated || lines.length > kept.length,
+        ...(timedOut ? { note: "search timed out; partial results shown" } : {}),
       });
     });
   });
@@ -135,13 +170,24 @@ async function runRipgrep(
 
 /** Enumerate with ripgrep's ignore rules, then search only files allowed by the path policy. */
 async function searchAllowedFiles(binary: string, options: GrepOptions): Promise<GrepResult> {
+  const deadline = Date.now() + RG_TIMEOUT_MS;
   const listing = spawn(binary, [...selectionArgs(options), "--files", "--null", "--", options.root], {
     env: buildChildEnv(),
+    detached: process.platform !== "win32",
     stdio: ["ignore", "pipe", "ignore"],
   });
+  registerChildGroup(listing.pid);
   let startupError: Error | undefined;
+  let timedOut = false;
   listing.on("error", (err) => { startupError = err; });
   const closed = new Promise<number | null>((resolve) => listing.once("close", resolve));
+  const timer = setTimeout(() => {
+    timedOut = true;
+    if (listing.pid) void killProcessGroup(listing.pid, 500);
+    else listing.kill("SIGTERM");
+  }, RG_TIMEOUT_MS);
+  timer.unref?.();
+
   const outputs: string[] = [];
   let lineBudget = outputLineCap(options);
   let charBudget = 8 * 1024 * 1024;
@@ -150,10 +196,18 @@ async function searchAllowedFiles(binary: string, options: GrepOptions): Promise
   let batchSize = 0;
   const flush = async (): Promise<GrepResult | undefined> => {
     if (batch.length === 0) return;
-    const result = await runRipgrep(binary, options, batch, lineBudget);
+    if (Date.now() >= deadline) {
+      timedOut = true;
+      truncated = true;
+      batch = [];
+      batchSize = 0;
+      return;
+    }
+    const result = await runRipgrep(binary, options, batch, lineBudget, deadline);
     batch = [];
     batchSize = 0;
-    if (result.note) return result;
+    if (result.note === "rg-error" || result.note === "regex-error") return result;
+    if (result.note) timedOut = true;
     if (result.output) {
       outputs.push(result.output.slice(0, charBudget));
       lineBudget -= result.output.split("\n").length;
@@ -173,14 +227,14 @@ async function searchAllowedFiles(binary: string, options: GrepOptions): Promise
         if (batch.length > 0 && batchSize + cost > 12_000) {
           const error = await flush();
           if (error) return error;
-          if (truncated) break;
+          if (truncated || timedOut) break;
         }
         batch.push(file);
         batchSize += cost;
       }
-      if (truncated) break;
+      if (truncated || timedOut) break;
     }
-    if (!truncated) {
+    if (!truncated && !timedOut) {
       const status = await closed;
       if (startupError) throw startupError;
       if (status !== 0 && status !== 1) {
@@ -189,10 +243,20 @@ async function searchAllowedFiles(binary: string, options: GrepOptions): Promise
       const error = await flush();
       if (error) return error;
     }
-    return { output: outputs.join("\n"), engine: "rg", truncated };
+    return {
+      output: outputs.join("\n"),
+      engine: "rg",
+      truncated: truncated || timedOut,
+      ...(timedOut ? { note: "search timed out; partial results shown" } : {}),
+    };
   } finally {
-    if (listing.exitCode === null && listing.signalCode === null) listing.kill();
+    clearTimeout(timer);
+    if (listing.exitCode === null && listing.signalCode === null) {
+      if (listing.pid) await killProcessGroup(listing.pid, 500);
+      else listing.kill("SIGTERM");
+    }
     await closed;
+    unregisterChildGroup(listing.pid);
   }
 }
 

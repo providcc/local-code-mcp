@@ -58,8 +58,11 @@ Args: DirectoryPath, Offset?, MaxEntries?.`,
       return errorResult(`Offset ${offset} is beyond the end of ${dir} (${total} entries).`);
     }
     const limit = MaxEntries ?? DEFAULT_ENTRIES;
-    const shown = entries.slice(offset - 1, offset - 1 + limit);
-    const lines = shown.map((entry) => {
+    const candidates = entries.slice(offset - 1, offset - 1 + limit);
+    const budget = ctx.config.maxOutputChars;
+    const lines: string[] = [];
+    let usedChars = dir.length + 80;
+    for (const entry of candidates) {
       const full = path.join(dir, entry.name);
       let kind = "FILE";
       let size = "";
@@ -76,12 +79,15 @@ Args: DirectoryPath, Offset?, MaxEntries?.`,
       } catch {
         kind = "????";
       }
-      return `${kind} ${entry.name}${entry.isDirectory() ? "/" : ""}${link}${size ? `  ${size}` : ""}`;
-    });
+      const line = `${kind} ${entry.name}${entry.isDirectory() ? "/" : ""}${link}${size ? `  ${size}` : ""}`;
+      if (lines.length > 0 && usedChars + line.length + 1 > budget) break;
+      lines.push(line);
+      usedChars += line.length + 1;
+    }
 
-    const range = shown.length > 0 ? `, showing ${offset}-${offset + shown.length - 1}` : "";
+    const range = lines.length > 0 ? `, showing ${offset}-${offset + lines.length - 1}` : "";
     const header = `${dir} (${total} entr${total === 1 ? "y" : "ies"}${range})`;
-    const nextOffset = offset + shown.length;
+    const nextOffset = offset + lines.length;
     const truncated =
       nextOffset <= total ? `\n... more entries available; NextOffset=${nextOffset}.` : "";
     return textResult([header, ...lines].join("\n") + truncated);

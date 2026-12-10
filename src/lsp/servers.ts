@@ -9,6 +9,9 @@ const languageIds = new Map(Object.entries({
   ".py": "python", ".pyi": "python", ".go": "go", ".rs": "rust",
   ".c": "c", ".h": "cpp", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp",
   ".hh": "cpp", ".hpp": "cpp", ".hxx": "cpp", ".m": "objective-c", ".mm": "objective-cpp",
+  ".rb": "ruby", ".sh": "shellscript", ".bash": "shellscript", ".zsh": "shellscript",
+  ".kt": "kotlin", ".kts": "kotlin", ".cs": "csharp", ".yml": "yaml", ".yaml": "yaml",
+  ".md": "markdown",
 }));
 
 const serverOptions = z.strictObject({

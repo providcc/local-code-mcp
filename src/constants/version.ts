@@ -1,5 +1,10 @@
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const pkg = require("../../package.json") as { version?: string };
+
 export const SERVER_NAME = "local-code-mcp";
-export const VERSION = "1.0.0";
+export const VERSION = pkg.version ?? "0.0.0";
 
 /** Version-control metadata directories excluded from recursive listings and searches. */
 export const VCS_SKIP_DIRS = new Set([".git", ".svn", ".hg", ".bzr", ".jj", ".sl"]);

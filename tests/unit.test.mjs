@@ -6,7 +6,7 @@ import test from "node:test";
 import { expandPathVariables, PathPolicy } from "../dist/utils/pathPolicy.js";
 import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.js";
 import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
-import { StreamCapture, realHomeDir, buildChildEnv } from "../dist/utils/shell.js";
+import { StreamCapture, buildChildEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
 import { htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
 import { isPrivateAddress } from "../dist/utils/net.js";
 import { formatBytes, countLines, looksBinary, decodeText } from "../dist/utils/file.js";
@@ -132,6 +132,24 @@ test("unit: stream capture and misc utils", () => {
   assert.equal(env.HOME, realHomeDir());
 });
 
+test("unit: login shell environment is merged into child env", () => {
+  assert.deepEqual(parseEnvBlock("A=1\0B=x=y\0\0EMPTY=\0"), { A: "1", B: "x=y", EMPTY: "" });
+
+  setLoginShellEnv({ LCM_TEST_TOKEN: "from-login-shell", PATH: `${process.env.PATH ?? ""}:/lcm-test-bin` });
+  try {
+    const env = buildChildEnv();
+    assert.equal(env.LCM_TEST_TOKEN, "from-login-shell");
+    assert.ok(env.PATH.includes("/lcm-test-bin"));
+    assert.equal(env.HOME, realHomeDir(), "HOME always points at the real user home");
+
+    const overridden = buildChildEnv({ LCM_TEST_TOKEN: "explicit" });
+    assert.equal(overridden.LCM_TEST_TOKEN, "explicit", "per-call env wins over the login shell env");
+  } finally {
+    setLoginShellEnv(undefined);
+  }
+  assert.equal(buildChildEnv().LCM_TEST_TOKEN, undefined);
+});
+
 test("unit: todo store", () => {
   const store = new TodoStore();
   store.replace([
@@ -147,6 +165,7 @@ test("unit: config defaults are permissive", () => {
   const config = parseConfig([], {});
   assert.deepEqual(config.roots, ["/"]);
   assert.equal(config.autoApprove, true);
+  assert.equal(config.loginShellEnv, true);
   assert.equal(config.readOnly, false);
   assert.deepEqual(config.denyGlobs, []);
   assert.equal(config.disabledTools.size, 0);

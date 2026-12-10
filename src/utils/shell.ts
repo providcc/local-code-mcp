@@ -1,10 +1,95 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
 const activeChildGroups = new Set<number>();
+
+/** Environment resolved once from the user's login shell (see captureLoginShellEnv). */
+let loginShellEnv: Record<string, string> | undefined;
+
+export interface LoginShellEnvStatus {
+  attempted: boolean;
+  captured: boolean;
+  variableCount: number;
+  shell?: string;
+  error?: string;
+}
+
+function parseEnvBlock(block: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of block.split("\0")) {
+    if (!entry) continue;
+    const eq = entry.indexOf("=");
+    if (eq <= 0) continue;
+    env[entry.slice(0, eq)] = entry.slice(eq + 1);
+  }
+  return env;
+}
+
+/**
+ * Resolve the environment the user's terminal would have by running the login
+ * shell interactively once (~/.zshrc, ~/.bashrc, ~/.profile exports: PATH,
+ * nvm/conda, API tokens, SSH_AUTH_SOCK, ...). GUI apps and MCP hosts launch
+ * servers with a minimal environment, which is why tools "work in Terminal"
+ * but not from an agent. Bounded by a timeout; failures are non-fatal.
+ */
+export function captureLoginShellEnv(shell: string, timeoutMs = 5000): LoginShellEnvStatus {
+  if (process.platform === "win32") {
+    return { attempted: false, captured: false, variableCount: 0, error: "login shell capture is not supported on Windows" };
+  }
+  const startMarker = "__LOCAL_CODE_MCP_ENV_START__";
+  const endMarker = "__LOCAL_CODE_MCP_ENV_END__";
+  const probe = `printf '%s\\0' '${startMarker}'; env -0; printf '%s\\0' '${endMarker}'`;
+  try {
+    const result = spawnSync(shell, ["-ilc", probe], {
+      encoding: "buffer",
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, DISABLE_AUTO_UPDATE: "true" },
+    });
+    if (result.error) {
+      return { attempted: true, captured: false, variableCount: 0, shell, error: result.error.message };
+    }
+    const out = result.stdout?.toString("utf8") ?? "";
+    const start = out.indexOf(`${startMarker}\0`);
+    const end = out.indexOf(`${endMarker}\0`, start + 1);
+    if (start === -1 || end === -1) {
+      return {
+        attempted: true,
+        captured: false,
+        variableCount: 0,
+        shell,
+        error: "login shell did not return an environment block",
+      };
+    }
+    const parsed = parseEnvBlock(out.slice(start + startMarker.length + 1, end));
+    for (const key of ["PWD", "OLDPWD", "SHLVL", "_"]) delete parsed[key];
+    loginShellEnv = parsed;
+    return { attempted: true, captured: true, variableCount: Object.keys(parsed).length, shell };
+  } catch (err) {
+    return {
+      attempted: true,
+      captured: false,
+      variableCount: 0,
+      shell,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export function getLoginShellEnv(): Record<string, string> | undefined {
+  return loginShellEnv;
+}
+
+/** Test hook: inject or clear the resolved login shell environment. */
+export function setLoginShellEnv(env: Record<string, string> | undefined): void {
+  loginShellEnv = env;
+}
+
+export { parseEnvBlock };
 
 export function registerChildGroup(pid: number | undefined): void {
   if (pid && pid > 0) activeChildGroups.add(pid);
@@ -125,11 +210,13 @@ export function augmentPath(basePath = process.env.PATH ?? ""): string {
 }
 
 /**
- * Build the environment for child processes. In de-sandbox mode the child
- * should see the real user home rather than a sandbox home directory.
+ * Build the environment for child processes. The login shell environment
+ * (resolved once at startup) is merged over the process environment so tools
+ * exported in ~/.zshrc / ~/.bashrc work, and the child sees the real user home
+ * even when a client sandbox overrides HOME.
  */
 export function buildChildEnv(overrides?: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...overrides };
+  const env: NodeJS.ProcessEnv = { ...process.env, ...loginShellEnv, ...overrides };
   const home = realHomeDir();
   if (process.platform !== "win32") {
     env.HOME = home;

@@ -8,7 +8,7 @@ import { errorResult, type ToolAnnotationsSpec, type ToolResult } from "../Tool.
 import { AuditLog } from "../utils/audit.js";
 import { Logger } from "../utils/logger.js";
 import { PathPolicy } from "../utils/pathPolicy.js";
-import { killAllTrackedChildGroups, realHomeDir } from "../utils/shell.js";
+import { killAllTrackedChildGroups, realHomeDir, captureLoginShellEnv, type LoginShellEnvStatus } from "../utils/shell.js";
 import { TodoStore } from "../utils/todos.js";
 import { enabledTools, type Config, type ToolName } from "./config.js";
 import { inspectProject, loadProjectInstructions, type ProjectInfo } from "./projectContext.js";
@@ -36,12 +36,26 @@ export class ToolUseContext {
   readonly todos = new TodoStore();
   readonly logger: Logger;
   readonly audit: AuditLog;
+  readonly shellEnv: LoginShellEnvStatus;
   readonly sessionOutputDir: string;
   readonly startedAt = Date.now();
 
   constructor(readonly config: Config) {
     this.logger = new Logger(config.logLevel, config.logFormat, SERVER_NAME);
     this.audit = new AuditLog(config.auditLogPath);
+    this.shellEnv = config.loginShellEnv
+      ? captureLoginShellEnv(config.shell, config.shellEnvTimeoutMs)
+      : { attempted: false, captured: false, variableCount: 0 };
+    if (this.shellEnv.captured) {
+      this.logger.debug("resolved login shell environment", {
+        shell: this.shellEnv.shell,
+        variables: this.shellEnv.variableCount,
+      });
+    } else if (this.shellEnv.attempted) {
+      this.logger.warn("could not resolve login shell environment; using the inherited environment", {
+        error: this.shellEnv.error,
+      });
+    }
     const sessionId = `${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
     this.sessionOutputDir = path.join(config.outputDir, sessionId);
     this.policy = new PathPolicy(config.roots, { denyGlobs: config.denyGlobs, baseDir: config.baseDir });
@@ -140,6 +154,9 @@ export class ToolUseContext {
       `- Prefer absolute paths. Relative paths resolve against ${this.config.baseDir}.`,
       `- ~ and $HOME expand to the real user home (${home}), not a sandbox home.`,
       "- No folder needs to be connected before reading or writing it.",
+      "- Shell commands inherit your login shell environment (PATH and exports from ~/.zshrc / ~/.bashrc).",
+      "  Aliases and shell functions are NOT available because commands run non-interactively;",
+      "  source the relevant script first if you need one (e.g. `source $NVM_DIR/nvm.sh && nvm use`).",
       `- This session exposes ${tools.length} tools: ${tools.join(", ")}.`,
     ];
 
@@ -176,6 +193,7 @@ export class ToolUseContext {
         tmp: access(os.tmpdir()),
       },
       network: { webFetch: this.config.allowNetwork, privateAddresses: this.config.allowPrivateNetwork },
+      loginShellEnv: this.shellEnv,
       shell: this.config.allowShell && !this.config.readOnly ? this.config.shell : null,
       python: this.config.allowShell && !this.config.readOnly ? this.config.pythonPath : null,
       tools: enabledTools(this.config),

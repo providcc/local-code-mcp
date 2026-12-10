@@ -54,6 +54,8 @@ export interface Config {
   allowNetwork: boolean;
   allowPrivateNetwork: boolean;
   autoApprove: boolean;
+  loginShellEnv: boolean;
+  shellEnvTimeoutMs: number;
   shell: string;
   pythonPath: string;
   bashDefaultTimeoutMs: number;
@@ -158,6 +160,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
   let allowShellFlag: boolean | undefined;
   let allowNetworkFlag: boolean | undefined;
   let allowPrivateFlag: boolean | undefined;
+  let loginShellEnvFlag: boolean | undefined;
+  let shellEnvTimeoutFlag: string | undefined;
   let shellFlag: string | undefined;
   let pythonFlag: string | undefined;
   let timeoutFlag: string | undefined;
@@ -219,6 +223,15 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
       case "--allow-private-network":
         allowPrivateFlag = true;
         break;
+      case "--no-login-shell-env":
+        loginShellEnvFlag = false;
+        break;
+      case "--login-shell-env":
+        loginShellEnvFlag = true;
+        break;
+      case "--shell-env-timeout":
+        shellEnvTimeoutFlag = takeValue(flag, inline, argv, cursor);
+        break;
       case "--shell":
         shellFlag = takeValue(flag, inline, argv, cursor);
         break;
@@ -278,6 +291,15 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
   const allowPrivateNetwork =
     allowPrivateFlag ??
     parseBoolean("LOCAL_CODE_MCP_ALLOW_PRIVATE_NETWORK", env.LOCAL_CODE_MCP_ALLOW_PRIVATE_NETWORK, true);
+  const loginShellEnv =
+    loginShellEnvFlag ?? parseBoolean("LOCAL_CODE_MCP_LOGIN_SHELL_ENV", env.LOCAL_CODE_MCP_LOGIN_SHELL_ENV, true);
+  const shellEnvTimeoutMs = parseInteger(
+    "LOCAL_CODE_MCP_SHELL_ENV_TIMEOUT_MS",
+    shellEnvTimeoutFlag ?? env.LOCAL_CODE_MCP_SHELL_ENV_TIMEOUT_MS,
+    100,
+    30_000,
+    5000
+  );
 
   const shell = shellFlag ?? env.LOCAL_CODE_MCP_SHELL ?? defaultShell();
   if (process.platform !== "win32" && !fs.existsSync(shell)) throw new ConfigError(`Shell does not exist: ${shell}`);
@@ -348,6 +370,8 @@ export function parseConfig(argv: string[], env: NodeJS.ProcessEnv = process.env
     allowNetwork,
     allowPrivateNetwork,
     autoApprove: true,
+    loginShellEnv,
+    shellEnvTimeoutMs,
     shell,
     pythonPath: pythonFlag ?? env.LOCAL_CODE_MCP_PYTHON ?? "python3",
     bashDefaultTimeoutMs,
@@ -384,6 +408,8 @@ Options:
   --no-shell                  Disable run_command, send_command_input and run_python.
   --no-network                Disable web_fetch.
   --block-private-network     Block web_fetch from localhost / private addresses.
+  --no-login-shell-env        Do not resolve ~/.zshrc / ~/.bashrc exports at startup.
+  --shell-env-timeout <ms>    Timeout for the login shell environment probe (default 5000).
   --shell <path>              Shell used by run_command (default: platform shell).
   --python <path>             Python interpreter used by run_python (default: python3).
   --timeout <ms>              Default command timeout hint (default ${DEFAULT_LIMITS.bashDefaultTimeoutMs}).

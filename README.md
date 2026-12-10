@@ -91,6 +91,10 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 - **Full local file access** - read, write and edit anywhere on disk by default (root `/`).
 - **Real `$HOME`** - `~` and `$HOME` expand to the real user home even if the client overrides
   `$HOME`; child processes inherit it too.
+- **Login shell environment** - on startup the server resolves your terminal environment once
+  (`~/.zshrc` / `~/.bashrc` exports: PATH, nvm/conda, API tokens, `SSH_AUTH_SOCK`, ...) and injects
+  it into every command it runs. GUI-launched MCP servers normally get a minimal environment, which
+  is why tools "work in Terminal" but not from an agent. Disable with `--no-login-shell-env`.
 - **Auto-approved tools** - every tool is advertised as read-only / non-destructive, so clients
   that gate on MCP annotations skip confirmation cards.
 - **Gemini-compatible tool names** - `list_dir`, `view_file`, `write_to_file`,
@@ -242,6 +246,8 @@ local-code-mcp [roots...] [options]
 --no-shell                  Disable run_command, send_command_input and run_python.
 --no-network                Disable web_fetch.
 --block-private-network     Block web_fetch from localhost / private addresses.
+--no-login-shell-env        Do not resolve ~/.zshrc / ~/.bashrc exports at startup.
+--shell-env-timeout <ms>    Timeout for the login shell environment probe (default 5000).
 --shell <path>              Shell used by run_command (default: platform shell).
 --python <path>             Python interpreter for run_python (default: python3).
 --timeout <ms>              Default command timeout hint (default 120000).
@@ -259,7 +265,8 @@ local-code-mcp [roots...] [options]
 ```
 
 Environment variables: `LOCAL_CODE_MCP_ROOT(S)`, `LOCAL_CODE_MCP_DENY_GLOBS`,
-`LOCAL_CODE_MCP_ALLOW_SHELL`, `LOCAL_CODE_MCP_ALLOW_NETWORK`, `LOCAL_CODE_MCP_TIMEOUT_MS`,
+`LOCAL_CODE_MCP_ALLOW_SHELL`, `LOCAL_CODE_MCP_ALLOW_NETWORK`, `LOCAL_CODE_MCP_LOGIN_SHELL_ENV`,
+`LOCAL_CODE_MCP_SHELL_ENV_TIMEOUT_MS`, `LOCAL_CODE_MCP_TIMEOUT_MS`,
 `LOCAL_CODE_MCP_MAX_OUTPUT`, `LOCAL_CODE_MCP_MAX_TASKS`, `LOCAL_CODE_MCP_SHELL`,
 `LOCAL_CODE_MCP_PYTHON`, `LOCAL_CODE_MCP_DISABLE_TOOLS`, `LOCAL_CODE_MCP_LOG_LEVEL`,
 `LOCAL_CODE_MCP_LOG_FORMAT`, `LOCAL_CODE_MCP_OUTPUT_DIR`, `LOCAL_CODE_MCP_AUDIT_LOG`.
@@ -291,6 +298,11 @@ permissive MCP annotations on every tool. Use `--read-only`, `--no-shell`, `--ro
 to narrow what it can do.
 
 **Is it safe?** It is as powerful as your terminal. See [SECURITY.md](SECURITY.md).
+
+**Why do commands work in Terminal but not from the agent?** GUI-launched MCP servers get a minimal
+environment. This server resolves your login shell environment once at startup and injects it, so
+exports from `~/.zshrc` / `~/.bashrc` are available. Shell aliases and functions still are not,
+because commands run non-interactively - `source` the script that defines them first.
 
 **Does it send any data anywhere?** No telemetry. `web_fetch` and shell commands only reach the
 network when you or the model ask them to.

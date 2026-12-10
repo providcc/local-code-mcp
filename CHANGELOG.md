@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+
+- Login shell environment resolution: at startup the server runs the user's shell interactively
+  once (bounded by a timeout), captures the exported environment (`PATH`, nvm/conda, API tokens,
+  `SSH_AUTH_SOCK`, ...) and injects it into every child process, so commands behave like they do in
+  Terminal even when the MCP host launches the server with a minimal environment.
+  New flags: `--no-login-shell-env`, `--shell-env-timeout <ms>`; env:
+  `LOCAL_CODE_MCP_LOGIN_SHELL_ENV`, `LOCAL_CODE_MCP_SHELL_ENV_TIMEOUT_MS`.
+  The resolved state is exposed in the `status` resource.
+
 ## [1.0.2] - 2026-12-10
 
 ### Fixed

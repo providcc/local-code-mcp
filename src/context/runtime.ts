@@ -16,6 +16,7 @@ import {
 import { enabledTools, type Config, type ToolName } from "./config.js";
 
 export interface ToolAnnotations {
+  title?: string;
   readOnlyHint: boolean;
   destructiveHint: boolean;
   idempotentHint: boolean;

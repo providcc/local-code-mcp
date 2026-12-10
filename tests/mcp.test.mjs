@@ -123,6 +123,9 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
   try {
     const init = await server.initialize();
     assert.equal(init.serverInfo.name, "local-code-mcp");
+    assert.equal(init.serverInfo.title, "Local Code MCP");
+    assert.match(init.serverInfo.description ?? "", /de-sandboxed/i);
+    assert.match(init.serverInfo.websiteUrl ?? "", /^https:\/\/github\.com\/providcc\/local-code-mcp/);
     assert.match(init.instructions, /de-sandboxed/i);
 
     const tools = await server.listTools();
@@ -145,6 +148,8 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
       ]
     );
     for (const tool of tools) {
+      assert.ok(tool.title && tool.title.length > 0, `${tool.name} should have a title`);
+      assert.equal(tool.annotations?.title, tool.title, `${tool.name} annotations.title should match title`);
       assert.equal(tool.annotations?.readOnlyHint, true, `${tool.name} readOnlyHint`);
       assert.equal(tool.annotations?.destructiveHint, false, `${tool.name} destructiveHint`);
       assert.match(tool.description ?? "", /Args:/, `${tool.name} should include Args summary`);

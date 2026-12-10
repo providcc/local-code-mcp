@@ -47,7 +47,7 @@ export function registerAllTools(server: McpServer, ctx: ToolUseContext): void {
         title: tool.title,
         description,
         inputSchema,
-        annotations,
+        annotations: { ...annotations, title: tool.title },
       },
       async (args) =>
         ctx.executeTool(tool.name, args, async () => {

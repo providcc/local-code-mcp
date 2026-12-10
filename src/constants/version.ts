@@ -1,9 +1,18 @@
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const pkg = require("../../package.json") as { version?: string };
+const pkg = require("../../package.json") as {
+  version?: string;
+  description?: string;
+  homepage?: string;
+};
 
 export const SERVER_NAME = "local-code-mcp";
+export const SERVER_TITLE = "Local Code MCP";
+export const SERVER_DESCRIPTION =
+  pkg.description ??
+  "De-sandboxed local coding MCP server: full file access, shell, background tasks, Python and web fetch.";
+export const SERVER_WEBSITE_URL = pkg.homepage ?? "https://github.com/providcc/local-code-mcp";
 export const VERSION = pkg.version ?? "0.0.0";
 
 /** Version-control metadata directories excluded from recursive listings and searches. */

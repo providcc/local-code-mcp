@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.1] - 2026-12-10
+
+### Added
+
+- Enriched MCP server metadata (`serverInfo.title`, `serverInfo.description`, `serverInfo.websiteUrl`) derived from `package.json`.
+- Populated `annotations.title` alongside top-level `tool.title` on all 12 registered tools for compatibility with both MCP `2025-03-26` and `2025-06-18`/`2025-11-25` clients while preserving auto-approval annotations.
+
 ## [1.2.0] - 2026-12-10
 
 ### Changed

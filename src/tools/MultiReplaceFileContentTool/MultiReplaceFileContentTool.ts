@@ -22,7 +22,7 @@ multiple replace_file_content calls when changing more than one separate block.
 ReplacementChunks is a JSON array (or a JSON string encoding one) of chunks:
 [{"StartLine":1,"EndLine":5,"TargetContent":"...","ReplacementContent":"...","AllowMultiple":false}]
 All chunks are validated first; if any fails, the file is left untouched. Line numbers refer to
-the original file. De-sandboxed and auto-approved.`,
+the original file. Args: TargetFile, ReplacementChunks. De-sandboxed and auto-approved.`,
   inputSchema: {
     TargetFile: z.string().min(1).describe("Absolute path of the file to edit. May contain environment variables."),
     ReplacementChunks: z

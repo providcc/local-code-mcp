@@ -141,15 +141,10 @@ export class TaskManager {
       env: buildChildEnv(options.env),
     });
 
-    let earlyError: Error | undefined;
-    const onEarlyError = (err: Error): void => {
-      earlyError = err;
-    };
-    child.once("error", onEarlyError);
     if (!child.pid) {
-      throw new Error(`Failed to spawn command${earlyError ? `: ${earlyError.message}` : "."}`);
+      child.once("error", () => {});
+      throw new Error(`Failed to spawn command with shell "${this.config.shell}".`);
     }
-    child.off("error", onEarlyError);
     registerChildGroup(child.pid);
 
     const record: TaskRecord = {
@@ -172,6 +167,9 @@ export class TaskManager {
     };
     this.tasks.set(id, record);
 
+    child.stdin?.on("error", () => {
+      // Ignore EPIPE / broken pipe when the process closes stdin or exits mid-write.
+    });
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => this.append(record, chunk));
@@ -196,6 +194,7 @@ export class TaskManager {
 
     if (options.timeoutMs && options.timeoutMs > 0) {
       record.timeout = setTimeout(() => {
+        if (record.status !== "running") return;
         this.append(record, `\n[timeout after ${options.timeoutMs}ms: terminating process group]\n`);
         void killProcessGroup(record.pid, 1000);
       }, options.timeoutMs);
@@ -227,11 +226,16 @@ export class TaskManager {
   /** Read incremental output since the last command_status call. */
   readIncremental(id: string, maxChars: number, filter?: string): TaskReadResult {
     const record = this.require(id);
+    const skipped = Math.max(0, record.startChar - record.readCursor);
     const begin = Math.max(record.readCursor, record.startChar);
     const offset = begin - record.startChar;
     let slice = record.output.slice(offset, offset + maxChars);
     record.readCursor = begin + slice.length;
     if (filter) slice = this.filterLines(slice, filter);
+    if (skipped > 0) {
+      const spillNote = record.spillPath ? ` (see ${record.spillPath})` : "";
+      slice = `[... ${skipped} unread chars spilled before this window${spillNote} ...]\n${slice}`;
+    }
     return this.buildReadResult(record, slice, begin + maxChars < record.totalChars);
   }
 
@@ -277,7 +281,7 @@ export class TaskManager {
   sendInput(id: string, input: string): void {
     const record = this.require(id);
     if (record.status !== "running") throw new Error(`${record.id} is not running (status=${record.status}).`);
-    if (!record.child.stdin || record.child.stdin.destroyed) {
+    if (!record.child.stdin || record.child.stdin.destroyed || record.child.stdin.writableEnded) {
       throw new Error(`${record.id} has no writable stdin.`);
     }
     record.child.stdin.write(input);

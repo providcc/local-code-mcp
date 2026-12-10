@@ -408,13 +408,18 @@ test("mcp: deny globs and read-only mode", async () => {
   const dir = makeTempDir();
   fs.mkdirSync(path.join(dir, "secret"), { recursive: true });
   fs.writeFileSync(path.join(dir, "secret", "token.txt"), "top-secret\n");
+  fs.writeFileSync(path.join(dir, "private.pem"), "key\n");
 
-  const denied = startServer({ args: ["--root", dir, "--deny", "**/secret/**"] });
+  const denied = startServer({ args: ["--root", dir, "--deny", "**/secret/**", "--deny", "**/*.pem"] });
   try {
     await denied.initialize();
     const result = await denied.callTool("view_file", { AbsolutePath: path.join(dir, "secret", "token.txt") });
     assert.equal(result.isError, true);
     assert.match(textOf(result), /denied/i);
+
+    const listedRoot = await denied.callTool("list_dir", { DirectoryPath: dir });
+    assert.equal(listedRoot.isError, undefined);
+    assert.doesNotMatch(textOf(listedRoot), /private\.pem/);
 
     const found = await denied.callTool("find_by_name", { SearchDirectory: dir, Pattern: "*.txt" });
     assert.doesNotMatch(textOf(found), /token\.txt/);
@@ -444,6 +449,40 @@ test("mcp: deny globs and read-only mode", async () => {
     assert.ok(!names.includes("run_python"));
   } finally {
     await readOnly.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: find_by_name sorts newest-first across all scanned matches before capping", async () => {
+  const dir = makeTempDir();
+  const server = startServer({ args: ["--root", dir, "--no-login-shell-env"] });
+  try {
+    const oldTime = new Date(Date.now() - 60_000);
+    const newTime = new Date(Date.now());
+    for (const name of ["a.txt", "b.txt", "c.txt", "d.txt"]) {
+      const p = path.join(dir, name);
+      fs.writeFileSync(p, name);
+      fs.utimesSync(p, oldTime, oldTime);
+    }
+    const newest = path.join(dir, "z-newest.txt");
+    fs.writeFileSync(newest, "newest");
+    fs.utimesSync(newest, newTime, newTime);
+
+    await server.initialize();
+    const tools = await server.listTools();
+    for (const tool of tools) {
+      assert.match(tool.description ?? "", /Args:/, `tool ${tool.name} description should include Args summary`);
+    }
+    const res = await server.callTool("find_by_name", {
+      SearchDirectory: dir,
+      Pattern: "*.txt",
+      MaxResults: 2,
+    });
+    const out = textOf(res);
+    assert.match(out, /z-newest\.txt/);
+    assert.match(out, /showing newest 2 of 5 match\(es\)/);
+  } finally {
+    await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

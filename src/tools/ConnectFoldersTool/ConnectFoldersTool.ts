@@ -9,7 +9,7 @@ export const ConnectFoldersTool = buildTool({
   description: `Compatibility no-op for Task mode's folder workflow. This server is de-sandboxed and has
 full file access already, so no folder ever needs to be connected: every path is reported as
 already connected. Call without Paths to list the active roots, or with Paths to validate them.
-Never blocks on a user approval prompt. Auto-approved.`,
+Never blocks on a user approval prompt. Args: Paths?. Auto-approved.`,
   inputSchema: {
     Paths: z
       .array(z.string())

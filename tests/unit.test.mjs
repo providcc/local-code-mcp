@@ -6,12 +6,13 @@ import test from "node:test";
 import { expandPathVariables, PathPolicy } from "../dist/utils/pathPolicy.js";
 import { globToRegExp, matchGlob, hasLiteralContent } from "../dist/utils/glob.js";
 import { applyEdit, EditError, detectEol, lineNumberAt, lineStartOffsets, normalizeForMatch } from "../dist/tools/shared/editUtils.js";
-import { StreamCapture, buildChildEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
-import { htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
+import { StreamCapture, augmentPath, buildChildEnv, parseEnvBlock, realHomeDir, setLoginShellEnv } from "../dist/utils/shell.js";
+import { decodeEntities, htmlToMarkdown, truncateMiddle } from "../dist/utils/text.js";
 import { isPrivateAddress } from "../dist/utils/net.js";
 import { formatBytes, countLines, looksBinary, decodeText } from "../dist/utils/file.js";
 import { TodoStore } from "../dist/utils/todos.js";
 import { parseConfig, ALL_TOOLS } from "../dist/context/config.js";
+import { inspectProject } from "../dist/context/projectContext.js";
 
 function tmpDir(prefix = "local-code-mcp-unit-") {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -179,4 +180,51 @@ test("unit: config defaults are permissive", () => {
   assert.deepEqual(strict.denyGlobs, ["**/.ssh/**"]);
 
   assert.throws(() => parseConfig(["--bogus"], {}), /Unknown option/);
+});
+
+test("unit: augmentPath preserves user PATH precedence and decodeEntities handles out-of-range code points", () => {
+  if (process.platform !== "win32") {
+    const custom = "/custom/user/bin:/usr/bin:/bin";
+    const augmented = augmentPath(custom);
+    assert.ok(
+      augmented.startsWith("/custom/user/bin:"),
+      `expected custom PATH entry to stay first, got: ${augmented}`
+    );
+
+    const minimal = "/usr/bin:/bin";
+    const minimalAugmented = augmentPath(minimal);
+    assert.ok(minimalAugmented.includes("/usr/bin"));
+  }
+
+  assert.equal(decodeEntities("&#65;&#x42;&amp;"), "AB&");
+  assert.equal(decodeEntities("&#99999999; &#x110000;"), "&#99999999; &#x110000;");
+});
+
+test("unit: expandPathVariables uses loginShellEnv, editUtils omits phantom trailing line, and inspectProject supports git worktrees", () => {
+  setLoginShellEnv({ LCM_WORKSPACE: "/tmp/lcm-work" });
+  try {
+    assert.equal(expandPathVariables("$LCM_WORKSPACE/src"), "/tmp/lcm-work/src");
+  } finally {
+    setLoginShellEnv(undefined);
+  }
+
+  const edit = applyEdit("one\ntwo\n", { targetContent: "two", replacementContent: "TWO" }, "f");
+  assert.doesNotMatch(edit.result.snippet, /\b3\u2192/);
+
+  const root = tmpDir("local-code-mcp-wt-");
+  try {
+    const realGitDir = path.join(root, "real-git");
+    const worktree = path.join(root, "wt");
+    fs.mkdirSync(path.join(realGitDir, "refs", "heads", "feat"), { recursive: true });
+    fs.mkdirSync(worktree, { recursive: true });
+    fs.writeFileSync(path.join(realGitDir, "HEAD"), "ref: refs/heads/feat/test\n");
+    fs.writeFileSync(path.join(realGitDir, "refs", "heads", "feat", "test"), "deadbeef1234\n");
+    fs.writeFileSync(path.join(worktree, ".git"), `gitdir: ${realGitDir}\n`);
+
+    const info = inspectProject(worktree);
+    assert.equal(info.gitBranch, "feat/test");
+    assert.equal(info.gitHead, "deadbeef1234");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

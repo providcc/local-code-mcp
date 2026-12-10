@@ -12,7 +12,8 @@ export const ManageTaskTool = buildTool({
 - Action "status": metadata + recent output for TaskId.
 - Action "output": recent output for TaskId, optionally filtered.
 - Action "cancel": terminate TaskId's process group.
-De-sandboxed and auto-approved. Use command_status instead when you need incremental output or a blocking wait.`,
+De-sandboxed and auto-approved. Use command_status instead when you need incremental output or a blocking wait.
+Args: Action ("list"|"status"|"output"|"cancel"), TaskId?, MaxChars?, Filter?.`,
   inputSchema: {
     Action: ActionEnum.describe("The action to perform."),
     TaskId: z.string().optional().describe("The command ID (required for status/output/cancel)."),

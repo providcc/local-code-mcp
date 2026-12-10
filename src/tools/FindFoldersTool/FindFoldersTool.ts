@@ -2,7 +2,7 @@ import { buildTool, errorResult, textResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
-import { HOME_SEARCH_SKIP_DIRS } from "../../constants/version.js";
+import { DEFAULT_LIMITS, HOME_SEARCH_SKIP_DIRS } from "../../constants/version.js";
 import { hasLiteralContent, matchGlob } from "../../utils/glob.js";
 import { realHomeDir } from "../../utils/shell.js";
 import { walkDirectory } from "../../utils/walk.js";
@@ -15,7 +15,8 @@ matches FolderPattern and/or which directly contain files matching FilePattern. 
 no folder needs to be connected first - the results are already accessible. Patterns are
 case-insensitive globs and must contain a specific keyword (wildcard-only patterns are rejected).
 Heavy directories (Library, node_modules, .git, ...) are skipped when searching the home
-directory. Results are capped (default 50). Auto-approved.`,
+directory. Results are capped (default ${DEFAULT_LIMITS.findFoldersLimit}).
+Args: FolderPattern?, FilePattern?, SearchDirectory?, MaxResults?. Auto-approved.`,
   inputSchema: {
     FolderPattern: z
       .string()
@@ -53,7 +54,7 @@ directory. Results are capped (default 50). Auto-approved.`,
     const root = ctx.policy.resolve(SearchDirectory ?? defaultRoot, { mustExist: true });
     if (!fs.statSync(root).isDirectory()) return errorResult(`SearchDirectory is not a directory: ${root}`);
     const searchingHome = path.resolve(root) === path.resolve(home);
-    const maxResults = MaxResults ?? 50;
+    const maxResults = MaxResults ?? DEFAULT_LIMITS.findFoldersLimit;
     const patternMentionsDot = (FolderPattern ?? "").startsWith(".") || (FilePattern ?? "").startsWith(".");
 
     const results: Array<{ dir: string; matchedFiles: string[] }> = [];

@@ -7,7 +7,8 @@ export const SendCommandInputTool = buildTool({
   title: "Send command input",
   description: `Sends stdin to a running command (REPLs, interactive prompts) or terminates it. Exactly one of
 Input and Terminate must be provided. Waits WaitMs (500-10000) after sending, then returns the new
-output and status. Use command_status to check again afterwards. Auto-approved.`,
+output and status. Use command_status to check again afterwards.
+Args: CommandId, Input? | Terminate?, WaitMs?. Auto-approved.`,
   inputSchema: {
     CommandId: z.string().min(1).describe("The command ID from a previous run_command call."),
     Input: z

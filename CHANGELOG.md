@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-12-10
+
+### Fixed
+
+- `TaskManager`: attach an `error` listener to `child.stdin` and check `writableEnded` to prevent unhandled EPIPE crashes when writing to an exiting process; guard timeout callbacks against already-finished tasks; report spilled unread output gaps in `readIncremental`.
+- `augmentPath`: preserve user-configured `PATH` precedence from the login shell by appending fallback tool directories instead of prepending them ahead of non-minimal `PATH`s.
+- `find_by_name`: scan beyond `MaxResults` before sorting by `mtimeMs` descending so results are genuinely newest-first across the tree.
+- `list_dir`: filter out child entries matching `--deny` globs for policy consistency with search tools.
+- `expandPathVariables`: fall back to the captured login shell environment when expanding `$VAR` paths.
+- `config`: resolve the default spilled-output cache directory against `realHomeDir()` instead of `os.homedir()`.
+- `grep_search`: look up `rg` and spawn ripgrep with the login shell environment, and terminate `rg` early once `MaxResults` lines are collected.
+- `web_fetch`: isolate the response cache per `ToolUseContext`, handle `Content-Type` case-insensitively, avoid duplicate DNS lookups on hop 0, and guard `decodeEntities` against out-of-range Unicode code points.
+- `editUtils`: omit phantom trailing empty lines from context snippets when files end with a newline.
+- `projectContext`: support `.git` worktree/submodule files (`gitdir: ...`) when reading Git `HEAD` and branch.
+
+### Changed
+
+- Add concise `Args:` parameter summaries to all 16 tool descriptions for reliable first-shot tool calls in hosts that surface descriptions without full JSON Schemas.
+- Unify hardcoded limits in `view_file`, `find_folders`, and `todo_write` on `DEFAULT_LIMITS`.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added

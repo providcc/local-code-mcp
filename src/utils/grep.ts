@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { augmentPath } from "./shell.js";
+import { augmentPath, buildChildEnv, getLoginShellEnv } from "./shell.js";
 import { decodeText, looksBinary } from "./file.js";
 import { matchGlob } from "./glob.js";
 import { walkDirectory } from "./walk.js";
@@ -32,7 +32,7 @@ let rgPathCache: string | null | undefined;
 
 export function findRipgrep(): string | null {
   if (rgPathCache !== undefined) return rgPathCache;
-  const pathValue = augmentPath();
+  const pathValue = augmentPath(getLoginShellEnv()?.PATH ?? process.env.PATH ?? "");
   for (const dir of pathValue.split(":")) {
     if (!dir) continue;
     const candidate = path.join(dir, "rg");
@@ -72,19 +72,29 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
   }
   args.push("-e", options.query, "--", options.root);
 
+  const lineCap =
+    options.contextLines > 0
+      ? options.maxResults * (2 + options.contextLines * 2)
+      : options.maxResults;
+
   return await new Promise<GrepResult>((resolve, reject) => {
-    const child = spawn(binary, args, { env: { ...process.env, PATH: augmentPath() } });
+    const child = spawn(binary, args, { env: buildChildEnv() });
     const decoder = new StringDecoder("utf8");
     let out = "";
     let err = "";
+    let newlineCount = 0;
     let truncated = false;
     const cap = 8 * 1024 * 1024;
     child.stdout.on("data", (chunk: Buffer) => {
       if (truncated) return;
-      out += decoder.write(chunk);
-      if (out.length > cap) {
+      const text = decoder.write(chunk);
+      out += text;
+      for (let i = 0; i < text.length; i++) {
+        if (text.charCodeAt(i) === 10) newlineCount += 1;
+      }
+      if (out.length > cap || newlineCount > lineCap) {
         truncated = true;
-        out = out.slice(0, cap);
+        if (out.length > cap) out = out.slice(0, cap);
         child.kill("SIGTERM");
       }
     });
@@ -99,10 +109,6 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
         return;
       }
       const lines = out.split(/\r?\n/).filter(Boolean);
-      const lineCap =
-        options.contextLines > 0
-          ? options.maxResults * (2 + options.contextLines * 2)
-          : options.maxResults;
       const kept = lines.slice(0, lineCap);
       resolve({
         output: kept.join("\n"),

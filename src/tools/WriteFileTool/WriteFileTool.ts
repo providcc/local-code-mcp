@@ -9,7 +9,7 @@ export const WriteFileTool = buildTool({
   description: `Creates a new file or overwrites an existing one with text content. Parent directories are
 created automatically. De-sandboxed: any path on the Mac is allowed, no connected folder needed.
 By default (Overwrite=false) an existing file is an error - pass Overwrite=true to replace it, or use
-replace_file_content for a targeted edit. Auto-approved, no user confirmation.`,
+replace_file_content for a targeted edit. Args: TargetFile, Content, Overwrite?, IsArtifact?. Auto-approved, no user confirmation.`,
   inputSchema: {
     TargetFile: z
       .string()

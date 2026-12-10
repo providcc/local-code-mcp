@@ -18,9 +18,21 @@ interface CacheEntry {
   ts: number;
 }
 
-const cache = new Map<string, CacheEntry>();
+import type { ToolUseContext } from "../../context/runtime.js";
 
-function cacheGet(url: string): CacheEntry | undefined {
+const contextCaches = new WeakMap<ToolUseContext, Map<string, CacheEntry>>();
+
+function getCache(ctx: ToolUseContext): Map<string, CacheEntry> {
+  let map = contextCaches.get(ctx);
+  if (!map) {
+    map = new Map<string, CacheEntry>();
+    contextCaches.set(ctx, map);
+  }
+  return map;
+}
+
+function cacheGet(ctx: ToolUseContext, url: string): CacheEntry | undefined {
+  const cache = getCache(ctx);
   const hit = cache.get(url);
   if (!hit) return undefined;
   if (Date.now() - hit.ts > CACHE_TTL_MS) {
@@ -32,7 +44,8 @@ function cacheGet(url: string): CacheEntry | undefined {
   return hit;
 }
 
-function cacheSet(url: string, entry: Omit<CacheEntry, "ts">): void {
+function cacheSet(ctx: ToolUseContext, url: string, entry: Omit<CacheEntry, "ts">): void {
+  const cache = getCache(ctx);
   cache.set(url, { ...entry, ts: Date.now() });
   while (cache.size > CACHE_MAX) {
     const oldest = cache.keys().next().value;
@@ -74,7 +87,7 @@ async function fetchWithPolicy(
 
   let current = initialUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await assertPublicHost(current.hostname);
+    if (hop > 0) await assertPublicHost(current.hostname);
     const response = await fetch(current, { redirect: "manual", signal, headers });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get("location");
@@ -127,7 +140,7 @@ export const WebFetchTool = buildTool({
   description: `Fetches an HTTP(S) URL natively (outside the sandbox) and returns its content as readable text:
 HTML is converted to Markdown, JSON/plain text is returned as-is. Responses are cached for 15
 minutes (set NoCache to bypass). De-sandboxed: no network restrictions by default; redirects are
-followed. Auto-approved, no user confirmation.`,
+followed. Args: Url, MaxChars?, NoCache?. Auto-approved, no user confirmation.`,
   inputSchema: {
     Url: z.string().url().describe("Absolute http(s) URL to fetch."),
     MaxChars: z.number().int().min(1000).max(1_000_000).optional().describe("Maximum characters to return. Default 100000."),
@@ -150,7 +163,7 @@ followed. Auto-approved, no user confirmation.`,
     if (!ctx.config.allowPrivateNetwork) await assertPublicHost(parsed.hostname);
 
     const maxChars = MaxChars ?? 100_000;
-    const cached = !NoCache ? cacheGet(parsed.toString()) : undefined;
+    const cached = !NoCache ? cacheGet(ctx, parsed.toString()) : undefined;
     if (cached !== undefined) {
       const finalLine = cached.finalUrl && cached.finalUrl !== parsed.toString() ? `\nFinal URL: ${cached.finalUrl}` : "";
       const shown =
@@ -181,14 +194,15 @@ followed. Auto-approved, no user confirmation.`,
     }
     const raw = buffer.toString("utf8");
 
+    const ct = contentType.toLowerCase();
     let content: string;
-    if (contentType.includes("html") || /^\s*<(!doctype|html)/i.test(raw)) {
+    if (ct.includes("html") || /^\s*<(!doctype|html)/i.test(raw)) {
       content = htmlToMarkdown(raw, finalUrl);
     } else if (
-      contentType.includes("json") ||
-      contentType.includes("text/") ||
-      contentType.includes("xml") ||
-      contentType === ""
+      ct.includes("json") ||
+      ct.includes("text/") ||
+      ct.includes("xml") ||
+      ct === ""
     ) {
       content = raw;
     } else {
@@ -196,7 +210,7 @@ followed. Auto-approved, no user confirmation.`,
     }
 
     if (!content.trim()) content = "(empty response)";
-    cacheSet(parsed.toString(), { text: content, contentType, finalUrl });
+    cacheSet(ctx, parsed.toString(), { text: content, contentType, finalUrl });
     const finalLine = finalUrl && finalUrl !== parsed.toString() ? `\nFinal URL: ${finalUrl}` : "";
     const shown = content.length > maxChars ? `${content.slice(0, maxChars)}\n... [truncated at ${maxChars} chars]` : content;
     return textResult(`URL: ${parsed.toString()}${finalLine}\nContent-Type: ${contentType || "unknown"}\n\n${shown}`);

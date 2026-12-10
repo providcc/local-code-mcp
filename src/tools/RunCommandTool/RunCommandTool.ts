@@ -15,7 +15,8 @@ for completion:
 - if it finishes in time, the output and exit code are returned;
 - otherwise a command_id is returned: poll with command_status, write stdin with
   send_command_input, terminate with send_command_input Terminate=true, list/cancel with manage_task.
-Set TimeoutMs to enforce a hard timeout (the process group is killed). Auto-approved.`,
+Set TimeoutMs to enforce a hard timeout (the process group is killed).
+Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, intent?. Auto-approved.`,
   inputSchema: {
     CommandLine: z.string().min(1).describe("The exact command line to execute, e.g. 'npm test 2>&1 | tail -50'."),
     Cwd: z

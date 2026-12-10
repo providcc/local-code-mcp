@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { DEFAULT_LIMITS, SERVER_NAME, VERSION } from "../constants/version.js";
 import { expandPathVariables } from "../utils/pathPolicy.js";
 import { isLogLevel, type LogFormat, type LogLevel } from "../utils/logger.js";
+import { realHomeDir } from "../utils/shell.js";
 
 export const ALL_TOOLS = [
   "list_dir",
@@ -124,7 +124,7 @@ function defaultShell(): string {
 }
 
 function defaultOutputDir(): string {
-  const home = os.homedir();
+  const home = realHomeDir();
   const cacheBase =
     process.env.XDG_CACHE_HOME ||
     (process.platform === "darwin" ? path.join(home, "Library", "Caches") : path.join(home, ".cache"));

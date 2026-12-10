@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { realHomeDir } from "../utils/shell.js";
+import { getLoginShellEnv, realHomeDir } from "../utils/shell.js";
 import { getAlternateScreenshotPath, suggestSimilarFile } from "../utils/file.js";
 import { globToRegExp } from "../utils/glob.js";
 
@@ -41,8 +41,13 @@ function realpathOrNearest(absPath: string): string {
  * `$HOME` always means the real user home, even when a client sandbox has
  * overridden HOME for this process.
  */
-export function expandPathVariables(input: string, env: NodeJS.ProcessEnv = process.env): string {
+export function expandPathVariables(input: string, env?: NodeJS.ProcessEnv): string {
   const home = realHomeDir();
+  const loginEnv = env ? undefined : getLoginShellEnv();
+  const lookup = (name: string): string | undefined => {
+    if (env) return env[name];
+    return loginEnv?.[name] ?? process.env[name];
+  };
   let out = input.trim();
   if (out === "~") return home;
   if (out.startsWith("~/") || out.startsWith("~\\")) out = path.join(home, out.slice(2));
@@ -50,12 +55,12 @@ export function expandPathVariables(input: string, env: NodeJS.ProcessEnv = proc
   out = out.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, braced, plain) => {
     const name = (braced ?? plain) as string;
     if (name === "HOME") return home;
-    const value = env[name];
+    const value = lookup(name);
     return value !== undefined ? value : match;
   });
 
   if (process.platform === "win32") {
-    out = out.replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (match, name: string) => env[name] ?? match);
+    out = out.replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (match, name: string) => lookup(name) ?? match);
   }
   return out;
 }

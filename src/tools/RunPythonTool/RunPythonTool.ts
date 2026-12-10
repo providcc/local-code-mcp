@@ -18,7 +18,7 @@ export const RunPythonTool = buildTool({
 stderr and the exit code. De-sandboxed counterpart of client:run_python: full filesystem and
 network access, no approval card. Stateless: each call starts fresh, cannot read stdin, and the
 working directory defaults to the real user home. Print what you need to observe. A non-zero exit
-code is a normal result, not a tool failure. Auto-approved.`,
+code is a normal result, not a tool failure. Args: Code, Cwd?, TimeoutMs?, Env?. Auto-approved.`,
   inputSchema: {
     Code: z.string().min(1).describe("The Python 3 code to execute. Must be complete and self-contained."),
     Cwd: z.string().optional().describe("Absolute working directory. Defaults to the real user home."),

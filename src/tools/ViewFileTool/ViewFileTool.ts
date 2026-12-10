@@ -1,10 +1,11 @@
 import { buildTool, errorResult, textResult, type ToolResult } from "../../Tool.js";
 import { z } from "zod";
 import fs from "node:fs";
+import { DEFAULT_LIMITS } from "../../constants/version.js";
 import { decodeText, detectImage, formatBytes, isBlockedDevicePath, looksBinary } from "../../utils/file.js";
 
-const DEFAULT_LINES = 2000;
-const MAX_LINE_CHARS = 2000;
+const DEFAULT_LINES = DEFAULT_LIMITS.readLines;
+const MAX_LINE_CHARS = DEFAULT_LIMITS.maxLineChars;
 
 export const ViewFileTool = buildTool({
   name: "view_file",
@@ -13,7 +14,7 @@ export const ViewFileTool = buildTool({
 Text/code files are returned with line numbers ("<line>\u2192<content>", 1-indexed) so they can be
 referenced in replace_file_content/multi_replace_file_content. Images (PNG/JPEG/GIF/WebP) are
 attached as image content. Omit StartLine/EndLine for the whole file; large files are capped at
-${DEFAULT_LINES} lines per call and can be read in windows. Auto-approved, no user confirmation.`,
+${DEFAULT_LINES} lines per call and can be read in windows. Args: AbsolutePath, StartLine?, EndLine?. Auto-approved, no user confirmation.`,
   inputSchema: {
     AbsolutePath: z
       .string()

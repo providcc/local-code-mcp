@@ -46,11 +46,11 @@ export function decodeEntities(input: string): string {
     if (lower in HTML_ENTITIES) return HTML_ENTITIES[lower]!;
     if (lower.startsWith("#x")) {
       const cp = Number.parseInt(lower.slice(2), 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : match;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
     }
     if (lower.startsWith("#")) {
       const cp = Number.parseInt(lower.slice(1), 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : match;
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
     }
     return match;
   });

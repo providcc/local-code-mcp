@@ -206,7 +206,11 @@ export function augmentPath(basePath = process.env.PATH ?? ""): string {
       added.push(dir);
     }
   }
-  return [...added, ...existing].join(":");
+  // Preserve user-configured PATH order (e.g. from the login shell). Only prepend
+  // discovered tool dirs when the inherited PATH is empty or minimal macOS defaults.
+  const minimalSystemDirs = new Set(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]);
+  const isMinimalPath = existing.length === 0 || existing.every((dir) => minimalSystemDirs.has(dir));
+  return (isMinimalPath ? [...added, ...existing] : [...existing, ...added]).join(":");
 }
 
 /**

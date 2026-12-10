@@ -15,7 +15,8 @@ export const FindByNameTool = buildTool({
   description: `Searches files and subdirectories under a directory by glob pattern (e.g. "*.pdf", "report*",
 "**\/test_*.py"). De-sandboxed: search any path, no connected folder needed. MaxDepth defaults to 10.
 Results are capped (default ${DEFAULT_LIMITS.globLimit}) and include type, size, modification date and
-relative path, newest first. VCS metadata directories (.git etc.) are skipped. Auto-approved.`,
+relative path, newest first. VCS metadata directories (.git etc.) are skipped.
+Args: SearchDirectory, Pattern, MaxDepth?, Type?, MaxResults?. Auto-approved.`,
   inputSchema: {
     SearchDirectory: z
       .string()
@@ -41,10 +42,12 @@ relative path, newest first. VCS metadata directories (.git etc.) are skipped. A
     if (!fs.statSync(root).isDirectory()) throw new Error(`SearchDirectory is not a directory: ${root}`);
 
     const maxResults = MaxResults ?? DEFAULT_LIMITS.globLimit;
+    const scanCap = Math.max(maxResults * 20, 2000);
     const type = Type ?? "any";
     const matchPath = Pattern.includes("/");
     const matcher = globToRegExp(Pattern, { caseInsensitive: true });
     const matches: Array<{ path: string; relative: string; isDirectory: boolean; size: number; mtimeMs: number }> = [];
+    let hitScanCap = false;
 
     const result = walkDirectory(root, {
       maxDepth: MaxDepth ?? 10,
@@ -71,22 +74,28 @@ relative path, newest first. VCS metadata directories (.git etc.) are skipped. A
         } catch {
           return;
         }
-        if (matches.length >= maxResults) return false;
+        if (matches.length >= scanCap) {
+          hitScanCap = true;
+          return false;
+        }
       },
     });
 
     matches.sort((a, b) => b.mtimeMs - a.mtimeMs);
-    if (matches.length === 0) {
+    const shown = matches.slice(0, maxResults);
+    if (shown.length === 0) {
       return textResult(`No matches for "${Pattern}" under ${root}${result.stopped ? " (search stopped early)" : ""}.`);
     }
-    const lines = matches.map((m) => {
+    const lines = shown.map((m) => {
       const date = new Date(m.mtimeMs).toISOString().replace("T", " ").slice(0, 19);
       return m.isDirectory
         ? `[DIR]  ${m.relative}/  ${date}`
         : `[FILE] ${m.relative}  ${formatBytes(m.size)}  ${date}`;
     });
-    const truncated =
-      matches.length >= maxResults ? `\n... capped at ${maxResults} results; narrow the pattern or path.` : "";
-    return textResult(`Found ${matches.length} match(es) for "${Pattern}" under ${root}:\n${lines.join("\n")}${truncated}`);
+    const more = matches.length > shown.length || hitScanCap || result.stopped;
+    const truncated = more
+      ? `\n... showing newest ${shown.length} of ${matches.length}${hitScanCap || result.stopped ? "+" : ""} match(es); narrow the pattern or path.`
+      : "";
+    return textResult(`Found ${shown.length} match(es) for "${Pattern}" under ${root}:\n${lines.join("\n")}${truncated}`);
   },
 });

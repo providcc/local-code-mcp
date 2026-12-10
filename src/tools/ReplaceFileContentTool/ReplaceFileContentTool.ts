@@ -11,7 +11,8 @@ export const ReplaceFileContentTool = buildTool({
 Safer than write_to_file: TargetContent must match the file content exactly (curly quotes and
 CRLF/LF differences are tolerated). StartLine/EndLine are 1-indexed and inclusive; omit them to
 search the whole file. If TargetContent occurs more than once, narrow the range or set
-AllowMultiple=true. De-sandboxed and auto-approved: any path, no user confirmation.`,
+AllowMultiple=true. Args: TargetFile, TargetContent, ReplacementContent, StartLine?, EndLine?, AllowMultiple?.
+De-sandboxed and auto-approved: any path, no user confirmation.`,
   inputSchema: {
     TargetFile: z.string().min(1).describe("Absolute path of the file to edit. May contain environment variables."),
     TargetContent: z.string().describe("The exact content to replace. Must match the file content exactly."),

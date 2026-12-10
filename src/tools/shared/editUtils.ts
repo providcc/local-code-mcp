@@ -160,9 +160,10 @@ export function applyEdit(text: string, edit: TextEdit, filePath: string): { tex
   const newEndLine = Math.max(newStartLine, lineNumberAt(newOffsets, endProbe));
   const lineDelta = newOffsets.length - offsets.length;
 
+  const displayLines = newText.endsWith("\n") && newOffsets.length > 1 ? newOffsets.length - 1 : newOffsets.length;
   const context = 3;
   const from = Math.max(1, newStartLine - context);
-  const to = Math.min(newOffsets.length, newEndLine + context);
+  const to = Math.min(displayLines, newEndLine + context);
   const snippetLines: string[] = [];
   for (let n = from; n <= to; n++) {
     const lineStart = newOffsets[n - 1]!;

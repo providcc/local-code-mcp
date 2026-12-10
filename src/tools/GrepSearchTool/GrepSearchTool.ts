@@ -11,6 +11,7 @@ export const GrepSearchTool = buildTool({
 matching lines. De-sandboxed: search any directory or file, no connected folder needed. Uses
 ripgrep when available (respects .gitignore, skips hidden files), otherwise a built-in scanner.
 CaseInsensitive defaults to true, IsRegex to false. Results are capped (default ${DEFAULT_LIMITS.grepLimit}).
+Args: SearchPath, Query, CaseInsensitive?, IsRegex?, IncludePattern?, ExcludePattern?, MaxResults?, ContextLines?.
 Auto-approved, no user confirmation.`,
   inputSchema: {
     SearchPath: z

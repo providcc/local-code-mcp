@@ -60,16 +60,33 @@ export function loadProjectInstructions(baseDir: string, maxChars = 8000): Proje
   return { filename: names.join(", "), content: parts.join("\n\n"), truncated };
 }
 
-function readGitHead(baseDir: string): { head?: string; branch?: string } {
+function resolveGitDir(baseDir: string): string | undefined {
   const gitPath = path.join(baseDir, ".git");
   try {
-    if (!fs.statSync(gitPath).isDirectory()) return {};
-    const head = fs.readFileSync(path.join(gitPath, "HEAD"), "utf8").trim();
+    const stat = fs.statSync(gitPath);
+    if (stat.isDirectory()) return gitPath;
+    if (stat.isFile()) {
+      const firstLine = fs.readFileSync(gitPath, "utf8").split(/\r?\n/, 1)[0]?.trim() ?? "";
+      if (firstLine.startsWith("gitdir:")) {
+        return path.resolve(baseDir, firstLine.slice("gitdir:".length).trim());
+      }
+    }
+  } catch {
+    // Not a git repository.
+  }
+  return undefined;
+}
+
+function readGitHead(baseDir: string): { head?: string; branch?: string } {
+  const gitDir = resolveGitDir(baseDir);
+  if (!gitDir) return {};
+  try {
+    const head = fs.readFileSync(path.join(gitDir, "HEAD"), "utf8").trim();
     if (head.startsWith("ref: ")) {
       const ref = head.slice(5);
       const branch = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
       try {
-        const sha = fs.readFileSync(path.join(gitPath, ref), "utf8").trim();
+        const sha = fs.readFileSync(path.join(gitDir, ref), "utf8").trim();
         return { head: sha, branch };
       } catch {
         return { branch };

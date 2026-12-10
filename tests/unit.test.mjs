@@ -168,7 +168,7 @@ test("unit: config defaults are permissive", () => {
   assert.equal(config.readOnly, false);
   assert.deepEqual(config.denyGlobs, []);
   assert.equal(config.disabledTools.size, 0);
-  assert.equal(ALL_TOOLS.length, 12);
+  assert.equal(ALL_TOOLS.length, 13);
 
   const strict = parseConfig(["--read-only", "--no-shell", "--no-network", "--deny", "**/.ssh/**"], {});
   assert.ok(strict.disabledTools.has("write_to_file"));
@@ -213,4 +213,77 @@ test("unit: expandPathVariables uses loginShellEnv, editUtils omits phantom trai
     const status = await captureLoginShellEnvAsync("/bin/sh", 3000);
     assert.equal(status.attempted, true);
   }
+});
+
+test("unit: apply_patch parses Codex and unified formats and applies hunks", async () => {
+  const { parsePatch, applyHunksToText, PatchParseError } = await import("../dist/tools/ApplyPatchTool/patch.js");
+
+  const codex = `*** Begin Patch
+*** Update File: a.txt
+@@ section
+ line1
+-line2
++LINE2
+ line3
+*** Add File: b.txt
++hello
++world
+*** End Patch`;
+  const codexChanges = parsePatch(codex);
+  assert.equal(codexChanges.length, 2);
+  assert.equal(codexChanges[0].kind, "update");
+  assert.equal(codexChanges[0].path, "a.txt");
+  assert.equal(codexChanges[1].kind, "add");
+  assert.deepEqual(codexChanges[1].addLines, ["hello", "world"]);
+
+  const applied = applyHunksToText("line1\nline2\nline3\n", codexChanges[0].hunks, "a.txt");
+  assert.equal(applied.text, "line1\nLINE2\nline3\n");
+  assert.equal(applied.added, 1);
+  assert.equal(applied.removed, 1);
+
+  const crlf = applyHunksToText("a\r\nold\r\nb\r\n", [{ oldLines: ["old"], newLines: ["new"] }], "f");
+  assert.equal(crlf.text, "a\r\nnew\r\nb\r\n", "CRLF line endings are preserved");
+
+  const fuzzy = applyHunksToText("alpha\n   beta   \ngamma\n", [{ oldLines: ["beta"], newLines: ["BETA"] }], "f");
+  assert.equal(fuzzy.text, "alpha\nBETA\ngamma\n");
+  assert.equal(fuzzy.fuzzyHunks, 1);
+
+  assert.throws(
+    () => applyHunksToText("alpha\n", [{ oldLines: ["missing"], newLines: ["x"] }], "f"),
+    /Hunk 1 failed/
+  );
+
+  const diff = `diff --git a/x.txt b/x.txt
+--- a/x.txt
++++ b/x.txt
+@@ -2,3 +2,3 @@
+ keep
+-old
++new
+ keep2
+--- /dev/null
++++ b/added.txt
+@@ -0,0 +1,2 @@
++one
++two
+--- a/gone.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-bye
+-bye2
+`;
+  const unified = parsePatch(diff);
+  assert.deepEqual(
+    unified.map((change) => [change.kind, change.path]),
+    [
+      ["update", "x.txt"],
+      ["add", "added.txt"],
+      ["delete", "gone.txt"],
+    ]
+  );
+  const xApplied = applyHunksToText("l1\nkeep\nold\nkeep2\n", unified[0].hunks, "x.txt");
+  assert.equal(xApplied.text, "l1\nkeep\nnew\nkeep2\n");
+
+  assert.throws(() => parsePatch("not a patch"), PatchParseError);
+  assert.throws(() => parsePatch("*** Begin Patch\n*** Update File: a\n+orphan\n*** End Patch"), PatchParseError);
 });

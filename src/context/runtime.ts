@@ -114,6 +114,7 @@ export class ToolUseContext {
       "WORKFLOW:",
       "- Locate code with grep_search / find_by_name; read with view_file before editing.",
       "- Use replace_file_content for one exact block, multi_replace_file_content for several blocks, write_to_file for new files.",
+      "- Use apply_patch for multi-file patches (Codex patch envelope or unified/git diff); it is all-or-nothing.",
       "- run_command waits WaitMsBeforeAsync. If it returns status \"background\", poll with command_status (WaitDurationSeconds up to 45), write stdin or terminate with send_command_input.",
       "- run_python is stateless: each call starts fresh and returns stdout/stderr/exit code.",
       "- Shell commands inherit the login shell environment (PATH and exports from ~/.zshrc / ~/.bashrc). Aliases and functions are not loaded; source the script first if needed.",

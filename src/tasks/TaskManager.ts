@@ -60,6 +60,8 @@ export interface StartOptions {
   cwd?: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** Allocate a pseudo-terminal (macOS only) so interactive programs behave like in Terminal. */
+  tty?: boolean;
 }
 
 export class TaskManager {
@@ -132,12 +134,21 @@ export class TaskManager {
 
     const id = `cmd-${this.sequence++}`;
     const invocation = shellInvocation(this.config.shell, command);
-    const child = spawn(this.config.shell, invocation.args, {
-      cwd,
-      detached: process.platform !== "win32",
-      stdio: ["pipe", "pipe", "pipe"],
-      env: buildChildEnv(options.env),
-    });
+    // PTY mode: python3's pty.spawn gives the command a real terminal while our
+    // side stays on pipes (macOS `script` refuses non-tty stdout).
+    const useTty = options.tty === true && process.platform !== "win32";
+    const child = spawn(
+      useTty ? this.config.pythonPath : this.config.shell,
+      useTty
+        ? ["-c", "import pty,sys; pty.spawn(sys.argv[1:])", this.config.shell, ...invocation.args]
+        : invocation.args,
+      {
+        cwd,
+        detached: process.platform !== "win32",
+        stdio: ["pipe", "pipe", "pipe"],
+        env: buildChildEnv(options.env),
+      }
+    );
 
     if (!child.pid) {
       child.once("error", () => {});

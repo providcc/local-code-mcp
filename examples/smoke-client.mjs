@@ -75,7 +75,26 @@ show(
   ).text
 );
 show("view_file(edited tmp)", (await call("view_file", { AbsolutePath: tmpFile })).text);
+
+show(
+  "apply_patch",
+  (
+    await call("apply_patch", {
+      Patch: `*** Begin Patch
+*** Update File: ${tmpFile}
+@@
+ alpha
+-BETA
++BETA-PATCHED
+ gamma
+*** End Patch`,
+    })
+  ).text
+);
+show("view_file(patched tmp)", (await call("view_file", { AbsolutePath: tmpFile })).text);
 fs.rmSync(tmpFile, { force: true });
+
+show("run_command(Tty)", (await call("run_command", { CommandLine: "tty; echo tty-ok", WaitMsBeforeAsync: 10_000, Tty: true })).text, 250);
 
 const port = 18000 + Math.floor(Math.random() * 2000);
 const server = await call("run_command", {

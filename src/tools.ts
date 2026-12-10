@@ -7,6 +7,7 @@ import { ViewFileTool } from "./tools/ViewFileTool/ViewFileTool.js";
 import { WriteFileTool } from "./tools/WriteFileTool/WriteFileTool.js";
 import { ReplaceFileContentTool } from "./tools/ReplaceFileContentTool/ReplaceFileContentTool.js";
 import { MultiReplaceFileContentTool } from "./tools/MultiReplaceFileContentTool/MultiReplaceFileContentTool.js";
+import { ApplyPatchTool } from "./tools/ApplyPatchTool/ApplyPatchTool.js";
 import { FindByNameTool } from "./tools/FindByNameTool/FindByNameTool.js";
 import { GrepSearchTool } from "./tools/GrepSearchTool/GrepSearchTool.js";
 import { RunCommandTool } from "./tools/RunCommandTool/RunCommandTool.js";
@@ -22,6 +23,7 @@ export const ALL_TOOL_DEFS: ReadonlyArray<ToolDef<any>> = [
   WriteFileTool,
   ReplaceFileContentTool,
   MultiReplaceFileContentTool,
+  ApplyPatchTool,
   FindByNameTool,
   GrepSearchTool,
   RunCommandTool,

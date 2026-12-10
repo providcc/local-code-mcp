@@ -131,10 +131,11 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
     assert.match(init.instructions, /status "background"/);
 
     const tools = await server.listTools();
-    assert.equal(tools.length, 12);
+    assert.equal(tools.length, 13);
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
+        "apply_patch",
         "command_status",
         "find_by_name",
         "grep_search",
@@ -160,7 +161,7 @@ test("mcp: initialize, tools/list, auto-approval annotations", async () => {
     assert.equal(status.name, "local-code-mcp");
     assert.equal(status.mode, "de-sandboxed / auto-approved");
     assert.deepEqual(status.roots, ["/"]);
-    assert.equal(status.tools.length, 12);
+    assert.equal(status.tools.length, 13);
     assert.ok(status.loginShellEnv && typeof status.loginShellEnv.attempted === "boolean");
     assert.deepEqual(server.stdoutPollution, []);
   } finally {
@@ -470,5 +471,65 @@ test("mcp: find_by_name sorts newest-first across all scanned matches before cap
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: apply_patch applies multi-file patches atomically", async () => {
+  const dir = makeTempDir();
+  const server = startServer();
+  try {
+    await server.initialize();
+    const file = path.join(dir, "patch-me.txt");
+    const added = path.join(dir, "new.txt");
+    fs.writeFileSync(file, "one\ntwo\nthree\n");
+
+    const patch = `*** Begin Patch
+*** Update File: ${file}
+@@
+ one
+-two
++TWO
+ three
+*** Add File: ${added}
++hello
+*** End Patch`;
+    const result = await server.callTool("apply_patch", { Patch: patch });
+    assert.match(textOf(result), /Applied patch to 2 file/);
+    assert.equal(fs.readFileSync(file, "utf8"), "one\nTWO\nthree\n");
+    assert.equal(fs.readFileSync(added, "utf8"), "hello\n");
+
+    const before = fs.readFileSync(file, "utf8");
+    const bad = await server.callTool("apply_patch", {
+      Patch: `*** Begin Patch\n*** Update File: ${file}\n@@\n-nope\n+x\n*** End Patch`,
+    });
+    assert.equal(bad.isError, true);
+    assert.equal(fs.readFileSync(file, "utf8"), before, "a failed patch must not write");
+
+    const dry = await server.callTool("apply_patch", {
+      Patch: `*** Begin Patch\n*** Update File: ${file}\n@@\n one\n+inserted\n*** End Patch`,
+      DryRun: true,
+    });
+    assert.match(textOf(dry), /Dry run/);
+    assert.equal(fs.readFileSync(file, "utf8"), before, "dry run must not write");
+  } finally {
+    await server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp: run_command Tty allocates a pseudo-terminal", { skip: process.platform === "win32" }, async () => {
+  const server = startServer();
+  try {
+    await server.initialize();
+    const result = await server.callTool("run_command", {
+      CommandLine: "tty; echo tty-ok",
+      WaitMsBeforeAsync: 10_000,
+      Tty: true,
+    });
+    const out = textOf(result);
+    assert.match(out, /tty-ok/);
+    assert.match(out, /\/dev\/(ttys|pts)/);
+  } finally {
+    await server.close();
   }
 });

@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-10
+
+### Added
+
+- **`apply_patch` tool** (inspired by the tool sets of Codex, OpenCode, Grok Build and DSH): applies
+  multi-file patches atomically. Accepts the Codex `*** Begin Patch` envelope (Add/Update/Delete/
+  Move File, `@@` hunks) and unified/git diffs. Context matching is exact first, then
+  whitespace-tolerant; CRLF line endings are preserved; `DryRun: true` validates without writing.
+- **PTY execution**: `run_command` accepts `Tty: true`, allocating a real pseudo-terminal (via
+  `python3 -c 'pty.spawn(...)'`) so interactive programs, `sudo`, pagers and `isatty()` checks work.
+  Available on macOS/Linux; `send_command_input` continues to work in TTY mode.
+
 ## [1.2.2] - 2026-12-10
 
 ### Fixed

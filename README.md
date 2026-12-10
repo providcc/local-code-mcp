@@ -105,7 +105,10 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 - **Search that scales** - ripgrep-backed content search with a built-in fallback and a
   newest-first glob finder.
 - **Safe editing** - exact block replacement within line ranges, atomic writes, CRLF and curly
-  quote tolerance, multi-chunk edits validated before writing.
+  quote tolerance, multi-chunk edits validated before writing, and multi-file `apply_patch`
+  (Codex patch format or unified diff) with all-or-nothing application.
+- **Interactive commands** - `Tty: true` on `run_command` allocates a real pseudo-terminal so
+  REPLs, `sudo`, pagers and programs that check `isatty()` behave like in Terminal.
 - **No config directory** - flags and environment variables only; defaults are fully open.
 - **Zero auth** - stdio transport only; nothing listens on a socket.
 
@@ -134,9 +137,10 @@ Otherwise the server inherits the sandbox and operations outside the allowed roo
 | `write_to_file` | Create a file (parents auto-created) or overwrite with `Overwrite: true`. |
 | `replace_file_content` | Exact block replacement constrained to a line range; tolerates CRLF/LF and curly quotes. |
 | `multi_replace_file_content` | Several non-contiguous edits in one atomic write; all chunks validated first. |
+| `apply_patch` | Multi-file patch editing (Codex patch format or unified/git diff), all-or-nothing, optional dry run. |
 | `find_by_name` | Glob search for files/directories (newest first), with depth and type limits. |
 | `grep_search` | Content search (ripgrep-backed), literal or regex, include/exclude globs. |
-| `run_command` | Native shell command with backgrounding, `command_id`, timeout, env and stdin. |
+| `run_command` | Native shell command with backgrounding, `command_id`, timeout, env, stdin and optional PTY (`Tty`). |
 | `command_status` | Wait (up to 45 s) and read **new** output of a background command. |
 | `send_command_input` | Write stdin to a running command or terminate its process group. |
 | `run_python` | Stateless Python 3 snippet returning stdout/stderr/exit code. |
@@ -189,7 +193,7 @@ file in the session output directory and the path is reported.
 ```text
 src/
 ├── Tool.ts                     # buildTool(), ToolDef, ValidationResult, ToolResult
-├── tools.ts                    # central registry + MCP adapter (12 tools)
+├── tools.ts                    # central registry + MCP adapter (13 tools)
 ├── index.ts                    # bin shim
 ├── entrypoints/cli.ts          # CLI parsing, signals, stdio transport
 ├── constants/version.ts        # name, version, limits

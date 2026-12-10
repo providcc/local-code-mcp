@@ -15,7 +15,8 @@ The command waits WaitMsBeforeAsync (max 10000) for completion:
 - otherwise a command_id is returned: poll with command_status, write stdin or terminate with
   send_command_input.
 Set TimeoutMs to enforce a hard timeout (the process group is killed).
-Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?. Auto-approved.`,
+Set Tty=true (macOS) to allocate a pseudo-terminal for interactive programs that check isatty.
+Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, Tty?. Auto-approved.`,
   inputSchema: {
     CommandLine: z.string().min(1).describe("The exact command line to execute, e.g. 'npm test 2>&1 | tail -50'."),
     Cwd: z
@@ -36,8 +37,12 @@ Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?. Auto-approved.`,
       .min(100)
       .optional()
       .describe("Hard timeout in milliseconds. When exceeded the whole process group is killed. No timeout by default."),
+    Tty: z
+      .boolean()
+      .optional()
+      .describe("Allocate a pseudo-terminal so interactive programs see a real terminal (requires python3; not available on Windows). Output keeps terminal formatting and \\r\\n line endings."),
   },
-  async call({ CommandLine, Cwd, WaitMsBeforeAsync, Env, TimeoutMs }, ctx) {
+  async call({ CommandLine, Cwd, WaitMsBeforeAsync, Env, TimeoutMs, Tty }, ctx) {
     await ctx.ensureShellEnv();
     const timeoutMs =
       TimeoutMs !== undefined ? Math.min(Math.max(TimeoutMs, 100), ctx.config.bashMaxTimeoutMs) : undefined;
@@ -47,7 +52,9 @@ Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?. Auto-approved.`,
       cwd: Cwd ?? defaultCwd,
       ...(Env ? { env: Env } : {}),
       ...(timeoutMs ? { timeoutMs } : {}),
+      ...(Tty ? { tty: true } : {}),
     });
+    const ttyNote = Tty && process.platform === "win32" ? "\nnote: Tty is not supported on Windows; the command ran without a pseudo-terminal." : "";
 
     const waitMs = Math.min(Math.max(WaitMsBeforeAsync ?? 10_000, 0), 10_000);
     await ctx.tasks.waitForExit(record.id, waitMs);
@@ -59,11 +66,11 @@ Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?. Auto-approved.`,
           formatTaskRead(read, { heading: "status: background" }),
           "",
           `The command is still running. Use command_status with CommandId "${record.id}" (WaitDurationSeconds up to 45) to poll, or send_command_input to write stdin / terminate.`,
-        ].join("\n")
+        ].join("\n") + ttyNote
       );
     }
 
     const read = ctx.tasks.readCompleted(record.id, ctx.config.maxOutputChars);
-    return textResult(formatTaskRead(read, { heading: "status: completed" }));
+    return textResult(formatTaskRead(read, { heading: "status: completed" }) + ttyNote);
   },
 });

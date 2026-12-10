@@ -281,9 +281,66 @@ test("unit: apply_patch parses Codex and unified formats and applies hunks", asy
       ["delete", "gone.txt"],
     ]
   );
+  assert.deepEqual(unified[1].addLines, ["one", "two"], "unified diff add must populate addLines");
   const xApplied = applyHunksToText("l1\nkeep\nold\nkeep2\n", unified[0].hunks, "x.txt");
   assert.equal(xApplied.text, "l1\nkeep\nnew\nkeep2\n");
 
+  const renameDiff = `diff --git a/old.txt b/new.txt
+similarity index 100%
+rename from old.txt
+rename to new.txt
+`;
+  const renamed = parsePatch(renameDiff);
+  assert.equal(renamed.length, 1);
+  assert.equal(renamed[0].path, "old.txt");
+  assert.equal(renamed[0].moveTo, "new.txt");
+
+  const renameWithHunk = `--- a/from.txt
++++ b/to.txt
+@@ -1,1 +1,1 @@
+-a
++b
+`;
+  const renamedHunk = parsePatch(renameWithHunk);
+  assert.equal(renamedHunk[0].path, "from.txt");
+  assert.equal(renamedHunk[0].moveTo, "to.txt");
+
   assert.throws(() => parsePatch("not a patch"), PatchParseError);
   assert.throws(() => parsePatch("*** Begin Patch\n*** Update File: a\n+orphan\n*** End Patch"), PatchParseError);
+});
+
+test("unit: runJsFallback matches basename globs in nested dirs and reports invalid regex", async () => {
+  const { runJsFallback } = await import("../dist/utils/grep.js");
+  const dir = tmpDir();
+  try {
+    fs.mkdirSync(path.join(dir, "project-a", "src"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "project-a", "src", "main.ts"), "export const needle = 42;\n");
+    fs.writeFileSync(path.join(dir, "project-a", "src", "bundle.min.ts"), "export const needle = 99;\n");
+
+    const res = runJsFallback({
+      root: dir,
+      query: "export const \\w+ = \\d+",
+      isRegex: true,
+      caseInsensitive: true,
+      include: "*.ts",
+      exclude: "*.min.ts",
+      maxResults: 10,
+      contextLines: 0,
+    });
+    assert.equal(res.engine, "js");
+    assert.match(res.output, /main\.ts:1:/);
+    assert.doesNotMatch(res.output, /bundle\.min\.ts/);
+
+    const bad = runJsFallback({
+      root: dir,
+      query: "[unclosed",
+      isRegex: true,
+      caseInsensitive: true,
+      maxResults: 10,
+      contextLines: 0,
+    });
+    assert.equal(bad.note, "regex-error");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

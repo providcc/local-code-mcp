@@ -42,13 +42,24 @@ Args: Patch, DryRun?.`,
     }
 
     const prepared: Prepared[] = [];
+    const touchedSources = new Set<string>();
+    const touchedTargets = new Set<string>();
     // Validate and apply everything in memory before touching the disk.
     for (const change of changes) {
+      await ctx.ensureShellEnvForPath(change.path);
+      if (change.moveTo) await ctx.ensureShellEnvForPath(change.moveTo);
+
       if (change.kind === "add") {
         const targetPath = ctx.policy.resolve(change.path, { forWrite: true });
+        if (touchedTargets.has(targetPath) || touchedSources.has(targetPath)) {
+          return errorResult(
+            `Duplicate file path in patch: ${targetPath}. Combine changes for the same file into one section.\nNo changes were written.`
+          );
+        }
         if (fs.existsSync(targetPath)) {
           return errorResult(`Cannot add ${targetPath}: it already exists. Use an update hunk instead.`);
         }
+        touchedTargets.add(targetPath);
         const addLines = change.addLines ?? [];
         const newText = `${addLines.join("\n")}${addLines.length > 0 && addLines.at(-1) !== "" ? "\n" : ""}`;
         prepared.push({ change, sourcePath: targetPath, newText, added: addLines.length, removed: 0, fuzzyHunks: 0 });
@@ -56,6 +67,11 @@ Args: Patch, DryRun?.`,
       }
 
       const sourcePath = ctx.policy.resolve(change.path, { mustExist: true });
+      if (touchedSources.has(sourcePath) || touchedTargets.has(sourcePath)) {
+        return errorResult(
+          `Duplicate file path in patch: ${sourcePath}. Combine hunks for the same file into one section.\nNo changes were written.`
+        );
+      }
       const stat = fs.statSync(sourcePath);
       if (!stat.isFile()) return errorResult(`Not a regular file: ${sourcePath}`);
       if (stat.size > ctx.config.maxReadBytes) {
@@ -70,15 +86,24 @@ Args: Patch, DryRun?.`,
       let targetPath: string | undefined;
       if (change.moveTo) {
         targetPath = ctx.policy.resolve(change.moveTo, { forWrite: true });
-        if (targetPath !== sourcePath && fs.existsSync(targetPath)) {
-          return errorResult(`Cannot move ${sourcePath} to ${targetPath}: the destination already exists.`);
+        if (targetPath !== sourcePath) {
+          if (touchedTargets.has(targetPath) || touchedSources.has(targetPath)) {
+            return errorResult(
+              `Duplicate destination path in patch: ${targetPath}.\nNo changes were written.`
+            );
+          }
+          if (fs.existsSync(targetPath)) {
+            return errorResult(`Cannot move ${sourcePath} to ${targetPath}: the destination already exists.`);
+          }
         }
       }
 
+      touchedSources.add(sourcePath);
       if (change.kind === "delete") {
         prepared.push({ change, sourcePath, original, added: 0, removed: countLines(original), fuzzyHunks: 0 });
         continue;
       }
+      touchedTargets.add(targetPath ?? sourcePath);
 
       try {
         const result = applyHunksToText(original, change.hunks, sourcePath);

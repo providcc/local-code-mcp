@@ -65,9 +65,6 @@ function parseCodexPatch(lines: string[], start: number): PatchFileChange[] {
 
   const flush = (): void => {
     if (!current) return;
-    if (current.kind === "add" && current.hunks.length === 0 && current.addLines === undefined) {
-      throw new PatchParseError(`Add File "${current.path}" has no content.`);
-    }
     files.push(current);
     current = undefined;
     currentHunk = undefined;
@@ -161,7 +158,15 @@ function parseUnifiedDiff(lines: string[], start: number): PatchFileChange[] {
   };
   const finishFile = (): void => {
     finishHunk();
-    if (current) files.push(current);
+    if (current) {
+      if (!current.path) {
+        throw new PatchParseError("Unified diff section has no file path (binary or unsupported diff header).");
+      }
+      if (current.kind === "add") {
+        current.addLines = current.hunks.flatMap((h) => h.newLines);
+      }
+      files.push(current);
+    }
     current = undefined;
   };
 
@@ -172,6 +177,14 @@ function parseUnifiedDiff(lines: string[], start: number): PatchFileChange[] {
     if (line.startsWith("diff --git ")) {
       finishFile();
       current = { path: "", kind: "update", hunks: [] };
+      continue;
+    }
+    if (!currentHunk && current && line.startsWith("rename from ")) {
+      current.path = line.slice("rename from ".length).trim();
+      continue;
+    }
+    if (!currentHunk && current && line.startsWith("rename to ")) {
+      current.moveTo = line.slice("rename to ".length).trim();
       continue;
     }
     if (line.startsWith("--- ")) {
@@ -186,7 +199,14 @@ function parseUnifiedDiff(lines: string[], start: number): PatchFileChange[] {
       } else if (newPath === "/dev/null") {
         current = { path: stripDiffPrefix(oldPath), kind: "delete", hunks: [] };
       } else {
-        current = { path: stripDiffPrefix(newPath), kind: "update", hunks: [] };
+        const oldClean = stripDiffPrefix(oldPath);
+        const newClean = stripDiffPrefix(newPath);
+        current = {
+          path: oldClean,
+          kind: "update",
+          ...(oldClean !== newClean ? { moveTo: newClean } : {}),
+          hunks: [],
+        };
       }
       continue;
     }

@@ -137,11 +137,12 @@ export class TaskManager {
     // PTY mode: python3's pty.spawn gives the command a real terminal while our
     // side stays on pipes (macOS `script` refuses non-tty stdout).
     const useTty = options.tty === true && process.platform !== "win32";
+    const binary = useTty ? this.config.pythonPath : this.config.shell;
+    const ptyRunner =
+      "import os,pty,sys; s=pty.spawn(sys.argv[1:]); sys.exit(os.WEXITSTATUS(s) if os.WIFEXITED(s) else (128+os.WTERMSIG(s) if os.WIFSIGNALED(s) else 1))";
     const child = spawn(
-      useTty ? this.config.pythonPath : this.config.shell,
-      useTty
-        ? ["-c", "import pty,sys; pty.spawn(sys.argv[1:])", this.config.shell, ...invocation.args]
-        : invocation.args,
+      binary,
+      useTty ? ["-c", ptyRunner, this.config.shell, ...invocation.args] : invocation.args,
       {
         cwd,
         detached: process.platform !== "win32",
@@ -152,7 +153,7 @@ export class TaskManager {
 
     if (!child.pid) {
       child.once("error", () => {});
-      throw new Error(`Failed to spawn command with shell "${this.config.shell}".`);
+      throw new Error(`Failed to spawn command with ${useTty ? "PTY helper" : "shell"} "${binary}".`);
     }
     registerChildGroup(child.pid);
 

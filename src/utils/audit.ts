@@ -7,6 +7,7 @@ const SENSITIVE_KEYS = new Set([
   "TargetContent",
   "ReplacementContent",
   "ReplacementChunks",
+  "Patch",
   "Code",
   "CommandLine",
   "Input",

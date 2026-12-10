@@ -119,7 +119,7 @@ async function runRipgrep(binary: string, options: GrepOptions): Promise<GrepRes
   });
 }
 
-function runJsFallback(options: GrepOptions): GrepResult {
+export function runJsFallback(options: GrepOptions): GrepResult {
   let regex: RegExp | undefined;
   if (options.isRegex) {
     try {
@@ -192,8 +192,11 @@ function runJsFallback(options: GrepOptions): GrepResult {
       onEntry(entry) {
         if (entry.isDirectory) return;
         if (options.isDeniedPath?.(entry.path)) return;
-        if (options.include && !matchGlob(entry.relative.split(path.sep).join("/"), options.include)) return;
-        if (options.exclude && matchGlob(entry.relative.split(path.sep).join("/"), options.exclude)) return;
+        const rel = entry.relative.split(path.sep).join("/");
+        const matchPattern = (pattern: string): boolean =>
+          matchGlob(pattern.includes("/") ? rel : entry.name, pattern);
+        if (options.include && !matchPattern(options.include)) return;
+        if (options.exclude && matchPattern(options.exclude)) return;
         return scanFile(entry.path, entry.relative);
       },
     });

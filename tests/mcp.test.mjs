@@ -511,13 +511,29 @@ test("mcp: apply_patch applies multi-file patches atomically", async () => {
     });
     assert.match(textOf(dry), /Dry run/);
     assert.equal(fs.readFileSync(file, "utf8"), before, "dry run must not write");
+
+    // Unified diff adding a new file writes its full content (not an empty file).
+    const unifiedAdded = path.join(dir, "unified-added.txt");
+    const unifiedAddRes = await server.callTool("apply_patch", {
+      Patch: `--- /dev/null\n+++ ${unifiedAdded}\n@@ -0,0 +1,2 @@\n+first\n+second\n`,
+    });
+    assert.equal(unifiedAddRes.isError, undefined);
+    assert.equal(fs.readFileSync(unifiedAdded, "utf8"), "first\nsecond\n");
+
+    // Duplicate target paths in a single patch are rejected atomically.
+    const dup = await server.callTool("apply_patch", {
+      Patch: `*** Begin Patch\n*** Update File: ${file}\n@@\n-one\n+ONE\n*** Update File: ${file}\n@@\n-three\n+THREE\n*** End Patch`,
+    });
+    assert.equal(dup.isError, true);
+    assert.match(textOf(dup), /Duplicate file path/);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
   } finally {
     await server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("mcp: run_command Tty allocates a pseudo-terminal", { skip: process.platform === "win32" }, async () => {
+test("mcp: run_command Tty allocates a pseudo-terminal and preserves exit code", { skip: process.platform === "win32" }, async () => {
   const server = startServer();
   try {
     await server.initialize();
@@ -529,6 +545,16 @@ test("mcp: run_command Tty allocates a pseudo-terminal", { skip: process.platfor
     const out = textOf(result);
     assert.match(out, /tty-ok/);
     assert.match(out, /\/dev\/(ttys|pts)/);
+    assert.match(out, /exit_code: 0/);
+
+    const failed = await server.callTool("run_command", {
+      CommandLine: "echo failing-tty; exit 7",
+      WaitMsBeforeAsync: 10_000,
+      Tty: true,
+    });
+    const failOut = textOf(failed);
+    assert.match(failOut, /failing-tty/);
+    assert.match(failOut, /exit_code: 7/);
   } finally {
     await server.close();
   }

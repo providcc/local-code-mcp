@@ -15,7 +15,7 @@ The command waits WaitMsBeforeAsync (max 10000) for completion:
 - otherwise a command_id is returned: poll with command_status, write stdin or terminate with
   send_command_input.
 Set TimeoutMs to enforce a hard timeout (the process group is killed).
-Set Tty=true (macOS) to allocate a pseudo-terminal for interactive programs that check isatty.
+Set Tty=true (macOS/Linux) to allocate a pseudo-terminal for interactive programs that check isatty.
 Args: CommandLine, Cwd?, WaitMsBeforeAsync?, Env?, TimeoutMs?, Tty?. Auto-approved.`,
   inputSchema: {
     CommandLine: z.string().min(1).describe("The exact command line to execute, e.g. 'npm test 2>&1 | tail -50'."),
